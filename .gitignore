@@ -1,0 +1,16 @@
+.gradle/
+**/build/
+app/.cxx/
+app/src/main/jniLibs/
+local.properties
+*.apk
+*.aab
+*.keystore
+*.jks
+.idea/
+.DS_Store
+.claude/
+.hyperresearch/
+.openhands/
+native/ginger_preloader/target/
+.kotlin/

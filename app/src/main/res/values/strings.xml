@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">GingerClient</string>
+    <string name="launch_service_channel">Performance engine</string>
+    <string name="launch_service_title">GingerClient engine running</string>
+    <string name="launch_service_text">Tuning Roblox performance and Luau modules.</string>
+</resources>

@@ -1,0 +1,72 @@
+package com.ginger.client.data
+
+import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+data class Settings(
+    val profileId: String = "main",
+    val fpsCap: Int = 60,
+    val resolutionScale: Float = 1f,
+    val quality: String = "Balanced",
+    val fpsUnlock: Boolean = false,
+    val luauMods: Boolean = true,
+    val modMenu: Boolean = true,
+    val shaders: Boolean = true,
+    val adaptive: Boolean = true,
+    val thermalGuard: Boolean = true,
+    val reduceMotion: Boolean = false,
+    val accent: String = "ember",
+) {
+    val qualityTier: Int
+        get() = when (quality) {
+            "Potato" -> 0
+            "Low" -> 1
+            "Balanced" -> 2
+            else -> 3
+        }
+
+    val effectiveCap: Int
+        get() = if (fpsUnlock) 144 else fpsCap
+}
+
+class SettingsRepository(context: Context) {
+    private val prefs = context.getSharedPreferences("ginger.settings", Context.MODE_PRIVATE)
+    private val _settings = MutableStateFlow(load())
+    val settings: StateFlow<Settings> = _settings.asStateFlow()
+
+    private fun load(): Settings = Settings(
+        profileId = prefs.getString("profileId", "main") ?: "main",
+        fpsCap = prefs.getInt("fpsCap", 60),
+        resolutionScale = prefs.getFloat("resolutionScale", 1f),
+        quality = prefs.getString("quality", "Balanced") ?: "Balanced",
+        fpsUnlock = prefs.getBoolean("fpsUnlock", false),
+        luauMods = prefs.getBoolean("luauMods", true),
+        modMenu = prefs.getBoolean("modMenu", true),
+        shaders = prefs.getBoolean("shaders", true),
+        adaptive = prefs.getBoolean("adaptive", true),
+        thermalGuard = prefs.getBoolean("thermalGuard", true),
+        reduceMotion = prefs.getBoolean("reduceMotion", false),
+        accent = prefs.getString("accent", "ember") ?: "ember",
+    )
+
+    fun update(transform: (Settings) -> Settings) {
+        val next = transform(_settings.value)
+        _settings.value = next
+        prefs.edit()
+            .putString("profileId", next.profileId)
+            .putInt("fpsCap", next.fpsCap)
+            .putFloat("resolutionScale", next.resolutionScale)
+            .putString("quality", next.quality)
+            .putBoolean("fpsUnlock", next.fpsUnlock)
+            .putBoolean("luauMods", next.luauMods)
+            .putBoolean("modMenu", next.modMenu)
+            .putBoolean("shaders", next.shaders)
+            .putBoolean("adaptive", next.adaptive)
+            .putBoolean("thermalGuard", next.thermalGuard)
+            .putBoolean("reduceMotion", next.reduceMotion)
+            .putString("accent", next.accent)
+            .apply()
+    }
+}

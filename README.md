@@ -1,2 +1,261 @@
 # GingerClient
-A roblox client, for low end devices.
+
+A performance-focused Roblox companion for low-end Android devices: a native
+preloader, a Luau module runtime, a budgeted GLES post-process stack, and a
+handmade Compose UI for phones and tablets.
+
+GingerClient is built from three cooperating layers:
+
+```
+┌─────────────────────────────────────────────────────────────────────┐
+│  Compose UI (Kotlin)                                                │
+│  Launch · Performance · Luau modules · Studio · Settings            │
+│  live FPS graph, frame-time history, thermal state, module editor   │
+└───────────────▲─────────────────────────────────────────────────────┘
+                │ JNI (NativeBridge.kt)
+┌───────────────┴─────────────────────────────────────────────────────┐
+│  C++ engine (libginger.so)                                          │
+│  process/hook layer · ELF + proc-maps · trampolines · injector      │
+│  thermal monitor · GLES post-process · JNI bridge · engine loop     │
+└───────────────▲─────────────────────────────────────────────────────┘
+                │ pure C ABI (ginger_*.h)
+┌───────────────┴─────────────────────────────────────────────────────┐
+│  Rust preloader (libginger_preloader.so)                            │
+│  Luau VM (mlua) · cooperative scheduler · module registry           │
+│  adaptive governor · lock-free command queue · C ABI                │
+└─────────────────────────────────────────────────────────────────────┘
+```
+
+The Rust half owns everything that reasons about scripts and performance
+policy. The C++ half owns the process, graphics and platform. Neither leaks
+its types across the boundary: the seam is a small C ABI in
+`native/ginger_core/include/ginger_preloader.h`.
+
+## What is real today
+
+- **Rust preloader** — a Luau VM with a sandboxed `ginger` API, a cooperative
+  scheduler with per-frame budgets, a hot-reloadable module registry, a
+  frame-time governor (resolution scale, FPS cap, quality tier), thermal
+  pressure handling, and a lock-free-ish command queue. 30 host tests.
+- **C++ engine** — dynamic symbol loading, a real ptrace `process_vm_writev`
+  injector, ELF/proc-maps parsing, AArch64 trampolines, thermal monitoring via
+  Android `PowerManager` and sysfs, a GLES3 post-process pipeline with
+  quality-budgeted passes, and the JNI surface.
+- **Android app** — a complete Compose UI for both phone and tablet, live
+  engine telemetry, a Luau module browser/editor/runner, settings persisted in
+  `SharedPreferences`, a foreground service that keeps the engine alive while
+  Roblox is in the foreground, and an APK that packages all three `.so` files
+  for `arm64-v8a` and `armeabi-v7a`.
+- **ImGui mod menu** — the `GingerUI` glassmorphic menu with real dual-Kawase
+  backdrop blur, vendored Dear ImGui, built as `libginger_menu.so`. It is
+  intended to be called from the injected render hook (see
+  `native/ginger_core/src/menu/integration_android.cpp`).
+- **Bundled Luau modules** — anti-AFK, FOV, clean HUD, FPS booster, fullbright,
+  particle trim, render distance, shadow killer. Add your own from the Studio
+  tab or drop a `.json` + `.luau` pair into the app's `files/modules` folder.
+
+## Build
+
+### Host tests (no Android SDK)
+
+```bash
+cd native/ginger_preloader
+cargo test
+
+cd ../ginger_core
+cmake -S . -B build -DGINGER_WITH_RUST=OFF
+cmake --build build -j"$(nproc)"
+ctest --test-dir build --output-on-failure
+```
+
+The C++ host tests do not need a GPU. The Rust suite covers the VM, scheduler,
+module registry, governor, thermal handling and the C ABI. The C++ suite covers
+ELF/maps parsing, trampolines, logging, thermal classification and the engine
+loop (which loads the Rust host library).
+
+### Android APK
+
+Prerequisites: JDK 17, Android SDK 34, NDK 26.1.10909125, CMake 3.22.1, Rust
+with the `aarch64-linux-android` and `armv7-linux-androideabi` targets, and
+`cargo-ndk`.
+
+```bash
+rustup target add aarch64-linux-android armv7-linux-androideabi
+cargo install cargo-ndk
+
+export ANDROID_HOME=/path/to/android-sdk
+export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/26.1.10909125"
+printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
+
+./gradlew :app:assembleDebug
+# -> app/build/outputs/apk/debug/app-debug.apk
+```
+
+`scripts/build-rust.sh` is wired into `preBuild`; it cross-compiles the Rust
+preloader into `app/src/main/jniLibs/{arm64-v8a,armeabi-v7a}`. If cargo or
+cargo-ndk is absent the script skips cleanly and the app still builds, reporting
+"engine unavailable" at runtime.
+
+For a release build, set up a signing config first; the default release build
+is unsigned.
+
+## Using the app
+
+1. Install the APK and open GingerClient.
+2. Optional: grant **Display over other apps** if you plan to attach the ImGui
+   overlay; the launcher and performance engine do not need it.
+3. Pick a profile on **Launch**. `Potato`/`Low`/`Balanced`/`Quality` map to
+   quality tiers 0–3.
+4. Start the launcher. GingerClient opens Roblox, starts its foreground engine
+   service, and keeps a wake lock plus a tick thread while Roblox is in front.
+5. Open **Performance** to watch FPS, p95 frame time, resolution scale, thermal
+   status, and the live frame graph.
+6. Open **Luau** to enable bundled modules or write your own in **Studio**.
+
+The **Performance** tab is the control surface: FPS unlock, resolution scale,
+quality tier, adaptive governor, thermal guard, and shaders. Changes are applied
+to the running engine immediately.
+
+### Module API
+
+Modules run in the preloader's Luau VM with a deliberately small surface:
+
+| API | Purpose |
+|---|---|
+| `ginger.perf.set(key, value)` | `fps_cap`, `render_scale`, `quality_tier`, `quality_lock`, `auto_quality`, `budget_ms`, `thermal_guard`, `shaders`, `adaptive_scale`, `unlock_fps` |
+| `ginger.perf.get(key)` | read a setting back |
+| `ginger.stats()` | `fps`, `frame_ms`, `p95_ms`, `resolution_scale`, `fps_cap`, `quality_tier`, `tasks`, `errors` |
+| `ginger.on_tick(fn)` | run `fn(dt)` once per scheduler tick; returns a handle |
+| `ginger.off_tick(id)` | stop a tick callback |
+| `ginger.log(level, msg)` | 0 debug, 1 info, 2 warn, 3 error |
+| `ginger.version` | preloader version string |
+| `task.spawn(fn, ...)` | cooperative coroutine |
+| `task.wait(seconds)` | yield inside a task |
+| `task.delay(seconds, fn)` | defer work |
+
+A module is a JSON manifest plus a `.luau` file:
+
+```json
+{
+  "id": "my_module",
+  "name": "My module",
+  "description": "What it does",
+  "author": "You",
+  "category": "Performance",
+  "version": "1.0.0",
+  "default_enabled": true
+}
+```
+
+```lua
+-- my_module.luau
+local acc = 0
+ginger.on_tick(function(dt)
+    acc = acc + dt
+    if acc < 1 then return end
+    acc = 0
+    local s = ginger.stats()
+    if s.frame_ms > 1000 / s.fps_cap * 1.1 then
+        ginger.perf.set("render_scale", math.max(0.5, s.resolution_scale - 0.03))
+    end
+end)
+```
+
+Built-in modules ship in `app/src/main/assets/modules`. User modules live in the
+app's `files/modules` directory and are created from **Studio**.
+
+## How performance is controlled
+
+The governor is a p95 frame-time controller with hysteresis:
+
+```
+error   = p95_frame_ms - (1000 / target_fps)
+scale   = clamp(scale * (0.85 + 0.15 * (target / p95)), min_scale, 1.0)
+thermal = min(status, cap)            # severe thermal caps scale at 0.70–0.55
+quality = tier(scale) - thermal_penalty
+```
+
+Every knob is applied to the host through `ginger_host_ops.apply_quality`, so a
+module, the UI, or the native engine can react without sharing state. The
+governor is deterministic and unit-tested on synthetic frame traces.
+
+The GLES post stack is tiered:
+
+- tier 3: bloom, SSAO, ACES tonemap, sharpen, FXAA, grade, vignette
+- tier 2: drops vignette; SSAO at half resolution
+- tier 1: bloom + tonemap + sharpen + FXAA
+- tier 0: tonemap + sharpen only
+
+`gfx::budget_for_tier()` is the single source of truth, and every pass can be
+disabled independently.
+
+## Honest scope
+
+Two pieces cannot be completed from a source checkout alone:
+
+1. **Injecting into Roblox on a retail, non-rooted phone.** Android blocks one
+   app from ptracing another. The injector is implemented and works against a
+   process you can attach to (root, a debuggable build, or a test process), but
+   a retail Roblox install on a locked device will reject it. The app degrades
+   gracefully and reports this in the console.
+2. **Discovering live Roblox offsets and the `lua_State` for a specific
+   Roblox build.** The binary is not redistributable. The engine exposes a
+   configurable resolver and the hook/trampoline primitives; the signature and
+   offsets are a device-integration task, not something that can be invented
+   here.
+
+The shader stack and ImGui menu compile and are budget-gated, but they need a
+render hook with a current GLES context on the device to draw. The launcher's
+own UI and performance engine do not depend on that hook.
+
+Nothing here bypasses Roblox anti-cheat, and using an injector may violate
+Roblox's terms of service. Treat it as an educational/performance research
+project and use an account you can afford to lose.
+
+## Repository layout
+
+```
+app/                         Android app (Kotlin + Compose)
+  src/main/java/.../core/    NativeBridge, Engine, ClientBridge
+  src/main/java/.../ui/      theme, components, shell, screens
+  src/main/assets/modules/   bundled Luau modules
+native/ginger_preloader/     Rust preloader (VM, scheduler, governor, C ABI)
+native/ginger_core/          C++ engine (JNI, injector, gfx, thermal, menu)
+native/third_party/imgui/    vendored Dear ImGui 1.91.0
+research/                    research notes that informed the design
+PLAN.md                      milestone plan and scope boundaries
+scripts/                     build and test helpers
+```
+
+## Tests and verification
+
+```bash
+# Rust
+cargo test                       # 30 passed
+
+# C++ (host)
+cmake --build native/ginger_core/build -j4
+ctest --test-dir native/ginger_core/build --output-on-failure
+# 100% tests passed
+
+# Android
+./gradlew :app:assembleDebug
+# BUILD SUCCESSFUL; APK contains libginger.so, libginger_preloader.so,
+# libginger_menu.so for arm64-v8a and armeabi-v7a.
+```
+
+The debug APK has been built and its JNI exports verified with `llvm-nm`.
+On-device visual checks still need a physical phone/tablet (or an emulator with
+an ARM image); that is the remaining integration step for the injected overlay
+and the GL preview.
+
+## Credits
+
+- UI pack and ImGui menu: [GingerUI](https://github.com/Lynxifyy/GingerUI)
+- [Dear ImGui](https://github.com/ocornut/imgui) (MIT)
+- [Luau](https://luau-lang.org/) via [mlua](https://github.com/mlua-rs/mlua)
+- Compose, AndroidX, Kotlin
+
+## License
+
+No license file is included yet. Add one before distributing binaries.
