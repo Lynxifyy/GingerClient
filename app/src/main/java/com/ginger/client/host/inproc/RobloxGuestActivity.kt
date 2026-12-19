@@ -110,7 +110,7 @@ class RobloxGuestActivity : Activity() {
         val iconFrame = FrameLayout(this).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(Color.rgb(16, 18, 23))
+                setColor(Color.TRANSPARENT)
                 setStroke(dp(1), Color.argb(90, 255, 255, 255))
             }
         }
