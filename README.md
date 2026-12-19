@@ -37,7 +37,7 @@ its types across the boundary: the seam is a small C ABI in
   coroutine scheduler, a preemptive execution budget (Luau interrupt), a
   bounded bytecode cache, a hot-reloadable module registry, a p95 frame-time
   governor (resolution scale, FPS cap, quality tier), thermal pressure
-  handling, and a bounded command queue. 36 host tests + 2 integration tests.
+  handling, and a bounded command queue. 38 host tests + 2 integration tests.
   Also mirrored at
   [Lynxifyy/GingerRBLX-Preloader](https://github.com/Lynxifyy/GingerRBLX-Preloader).
 - **C++ engine** — dynamic symbol loading, a real ptrace `process_vm_writev`
