@@ -16,7 +16,7 @@ import java.util.Locale
 class GingerApplication : Application() {
     override fun onCreate() {
         super.onCreate()
-        val name = if (Build.VERSION.SDK_INT >= 28) Application.getProcessName() else packageName
+        val name = processName()
         if (name.endsWith(":crash")) return
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
             runCatching {
@@ -68,4 +68,12 @@ class GingerApplication : Application() {
             }
         }
     }
+
+    private fun processName(): String =
+        if (Build.VERSION.SDK_INT >= 28) Application.getProcessName()
+        else runCatching {
+            Class.forName("android.app.ActivityThread")
+                .getMethod("currentProcessName")
+                .invoke(null) as String
+        }.getOrDefault(packageName)
 }
