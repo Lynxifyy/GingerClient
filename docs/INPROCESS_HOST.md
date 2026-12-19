@@ -46,6 +46,12 @@ loader. Loading `libroblox.so` from a Ginger class would make JNI `FindClass`
 look only at Ginger's dex. `RobloxLoaderBridge` is a tiny Java class loaded by
 the combined loader, so Roblox's JNI sees Roblox's classes.
 
+Roblox's dex comes first and `kotlin.*`/`kotlinx.*` are child-first. Roblox
+ships its own Kotlin runtime; parent-first resolved `kotlin.text.StringsKt` to
+Ginger's newer stdlib and failed inside `RobloxApplication.onCreate` with
+`NoSuchMethodError: StringsKt.A`. The loader logs which APK supplied
+`StringsKt` so this cannot silently regress.
+
 C5 uses `HiddenApiBypass` for `Activity.attach` and `Resources` because those
 APIs are hidden. Debug builds are the supported target; a release build may be
 blocked by the platform's hidden-API policy. The host does not patch Play
