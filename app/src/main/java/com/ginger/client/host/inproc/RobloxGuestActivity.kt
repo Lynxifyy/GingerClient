@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -144,12 +145,13 @@ class RobloxGuestActivity : Activity() {
         }
         iconFrame.addView(percent, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
-        center.addView(TextView(this).apply {
+        title = TextView(this).apply {
             text = "Launching Roblox"
             setTextColor(Color.WHITE)
             textSize = 20f
             gravity = Gravity.CENTER
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(18) })
+        }
+        center.addView(title, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(18) })
         status = TextView(this).apply {
             setTextColor(Color.rgb(180, 185, 195))
             textSize = 13f
@@ -183,6 +185,10 @@ class RobloxGuestActivity : Activity() {
                 Toast.makeText(this@RobloxGuestActivity, "Launch log copied", Toast.LENGTH_SHORT).show()
             }
         })
+        actions.addView(Button(this).apply {
+            setText("Logcat")
+            setOnClickListener { appendLogcat() }
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(8) })
         actions.addView(Button(this).apply {
             setText("Stop")
             setOnClickListener { finish() }
@@ -219,6 +225,7 @@ class RobloxGuestActivity : Activity() {
 
     private fun step(text: String, value: Float?) {
         if (value != null) pct = value.coerceIn(0f, 1f)
+        Log.i("GingerRoblox", text)
         stage(text)
         main.post {
             status.text = text
@@ -230,6 +237,7 @@ class RobloxGuestActivity : Activity() {
     }
 
     private fun showGate(name: String, text: String) {
+        Log.i("GingerRoblox", "$name: $text")
         main.post {
             status.text = "$name: $text"
             log("$name: $text", pct)
@@ -247,6 +255,7 @@ class RobloxGuestActivity : Activity() {
 
     private fun fail(reason: String) {
         failed = true
+        Log.e("GingerRoblox", "launch failed: $reason")
         stage("FAILED: $reason")
         main.post {
             title.text = "Launch failed"
@@ -256,6 +265,21 @@ class RobloxGuestActivity : Activity() {
             actions.visibility = View.VISIBLE
             log("ERROR: $reason", pct, true)
             Toast.makeText(this, reason, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun appendLogcat() {
+        io.execute {
+            val text = runCatching {
+                val process = ProcessBuilder("logcat", "-d", "-t", "400")
+                    .redirectErrorStream(true)
+                    .start()
+                process.inputStream.bufferedReader().readText().takeLast(16000)
+            }.getOrElse { "logcat unavailable: ${it.message}" }
+            main.post {
+                logView.append("\n--- logcat (own UID only) ---\n$text\n")
+                logScroll.post { logScroll.fullScroll(View.FOCUS_DOWN) }
+            }
         }
     }
 

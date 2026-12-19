@@ -19,8 +19,8 @@ object RobloxInProcessHost {
             appendLine("Launcher: ${pkg.launcherActivity ?: "unknown"}")
             appendLine("Game activity: ${pkg.gameActivity ?: "unknown"} (lib_name=${pkg.gameLib ?: "none"})")
             appendLine("APKs: ${pkg.apks.size} (${pkg.apks.joinToString { it.name }})")
-            appendLine("Libraries: ${load.extracted.size} extracted, ${load.mapped.size} mapped")
-            appendLine(load.gate)
+            appendLine("Libraries: ${load.extracted.size} extracted, ${load.mapped.size} helpers mapped")
+            appendLine("C3 host ready: libroblox.so is loaded by MainGameActivity in C5")
             load.errors.take(6).forEach { appendLine("  ! $it") }
             appendLine(dex.gate)
             dex.found.forEach { name ->
@@ -51,7 +51,7 @@ object RobloxInProcessHost {
         val dex = RobloxDexProbe.probe(context, pkg, prepared.libDir, prepared.loader)
         return buildString {
             appendLine("In-process host reached gate C4.")
-            appendLine("libroblox.so loaded (JNI_OnLoad ran).")
+            appendLine("Helpers mapped; MainGameActivity owns libroblox.so in C5.")
             appendLine(dex.gate)
             dex.found.take(3).forEach { appendLine("+ $it") }
             dex.missing.take(3).forEach { appendLine("- $it") }

@@ -1,6 +1,7 @@
 package com.ginger.client.host.inproc
 
 import android.content.Context
+import android.util.Log
 import com.ginger.client.core.NativeBridge
 import java.io.File
 import java.io.FileOutputStream
@@ -14,6 +15,7 @@ data class PreparedLibraries(
     val loader: ClassLoader?,
     val bridge: Class<*>?,
     val errors: List<String>,
+    val custom: List<File> = emptyList(),
 ) {
     val main: File? get() = libs.firstOrNull { it.name == "libroblox.so" }
 }
@@ -26,10 +28,13 @@ data class NativeLoadReport(
     val mainLoaded: Boolean,
     val errors: List<String>,
     val loader: ClassLoader? = null,
+    val mainAttempted: Boolean = false,
 ) {
     val gate: String get() = when {
         mainLoaded -> "C3 passed: libroblox.so is mapped and JNI_OnLoad ran"
-        mapped.isNotEmpty() -> "C3 partial: dependencies mapped, libroblox.so did not load"
+        !mainAttempted && mapped.isNotEmpty() ->
+            "C3 ready: ${mapped.size} native modules mapped; libroblox.so loads in C5"
+        mainAttempted -> "C3 failed: libroblox.so did not load"
         else -> "C3 failed: no library could be mapped"
     }
 }
@@ -66,13 +71,15 @@ object RobloxNativeLoader {
         val combined = runCatching { RobloxClassLoader.create(context, pkg, dir) }.getOrElse {
             errors += "combined class loader: ${it.message}"; null
         }
-        val prepared = PreparedLibraries(pkg.abi, dir, libs, combined?.loader, combined?.bridge, errors)
+        val custom = customLibraries(context)
+        val prepared = PreparedLibraries(pkg.abi, dir, libs, combined?.loader, combined?.bridge, errors, custom)
         preparedCache = prepared
         return prepared
     }
 
     /** Map every helper library globally, but leave libroblox.so to GameActivity. */
     fun mapDependencies(prepared: PreparedLibraries, onProgress: (String) -> Unit = {}): NativeLoadReport {
+        Log.i("GingerRoblox", "mapDependencies abi=${prepared.abi} libs=${prepared.libs.size} custom=${prepared.custom.size}")
         val errors = prepared.errors.toMutableList()
         if (!NativeBridge.available) {
             errors += "libginger.so is not loaded"
@@ -87,7 +94,14 @@ object RobloxNativeLoader {
         prepared.libs.filter { it != main }.sortedBy { order(it.name) }.forEach { lib ->
             onProgress("Mapping ${lib.name}")
             val err = runCatching { NativeBridge.nativeDlopenGlobal(lib.absolutePath) }.getOrElse { it.message ?: "dlopen failed" }
-            if (err == null) mapped += lib.name else errors += "${lib.name}: $err"
+            if (err == null) { mapped += lib.name; Log.i("GingerRoblox", "mapped ${lib.name}") }
+            else { errors += "${lib.name}: $err"; Log.e("GingerRoblox", "map failed ${lib.name}: $err") }
+        }
+        prepared.custom.forEach { lib ->
+            onProgress("Mapping custom ${lib.name}")
+            val err = runCatching { NativeBridge.nativeDlopenGlobal(lib.absolutePath) }.getOrElse { it.message ?: "dlopen failed" }
+            if (err == null) { mapped += lib.name; Log.i("GingerRoblox", "mapped custom ${lib.name}") }
+            else { errors += "custom ${lib.name}: $err"; Log.e("GingerRoblox", "map failed custom ${lib.name}: $err") }
         }
         return NativeLoadReport(prepared.abi, prepared.libDir, prepared.libs.map { it.name }, mapped, false, errors, prepared.loader)
     }
@@ -123,6 +137,17 @@ object RobloxNativeLoader {
     /** Probe convenience: prepare and load in one call. */
     fun load(context: Context, pkg: RobloxPackage, onProgress: (String) -> Unit = {}): NativeLoadReport =
         loadNative(prepare(context, pkg, onProgress), onProgress)
+
+    private fun customLibraries(context: Context): List<File> {
+        val appLibs = context.applicationInfo.nativeLibraryDir?.let(::File)
+        val packaged = listOf("libginger_preloader.so", "libginger_studio.so")
+            .mapNotNull { appLibs?.resolve(it)?.takeIf(File::isFile) }
+        val mods = File(context.filesDir, "roblox_guest/mods")
+            .listFiles { f -> f.isFile && f.name.endsWith(".so") }
+            ?.sortedBy { it.name }
+            .orEmpty()
+        return (packaged + mods).distinctBy { it.absolutePath }
+    }
 
     private fun order(name: String): Int = when (name) {
         "libc++_shared.so" -> 0
