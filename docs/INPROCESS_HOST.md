@@ -23,10 +23,10 @@ the native library is large, but the Java/GameActivity layer is the app.
 |---|---|---|
 | C1 Package | `RobloxPackage.find` reads the installed package, split APKs, ABI, launcher activity, game activity, and `android.app.lib_name` | Implemented |
 | C2 Extract | `RobloxNativeLoader.extract` reads `lib/<abi>/*.so` from the base and split APKs into `filesDir/roblox/<versionCode>/<abi>` | Implemented |
-| C3 Map | `RobloxNativeLoader.load` `dlopen`s every helper with `RTLD_NOW|RTLD_GLOBAL` through `NativeBridge.nativeDlopenGlobal`, then `System.load`s `libroblox.so` | Implemented |
-| C4 Dex | `RobloxDexProbe` opens the base APK with `DexClassLoader` and resolves `ActivitySplash`, `MainGameActivity`, `ActivityNativeMain`, `ActivityProtocolLaunch`, `RobloxApplication` | Implemented |
-| C5 Attach | Create the activity through `ActivityThread`/`Instrumentation` and attach a base context, resources, and theme | Not implemented |
-| C6 Frame | The activity creates its surface and renders a frame | Not implemented |
+| C3 Map | `RobloxNativeLoader.load` `dlopen`s every helper with `RTLD_NOW|RTLD_GLOBAL`, then loads `libroblox.so` through `RobloxLoaderBridge` inside the combined Ginger+Roblox class loader, so `JNI_OnLoad` can resolve Roblox classes | Implemented |
+| C4 Dex | `RobloxDexProbe` resolves `ActivitySplash`, `MainGameActivity`, `ActivityNativeMain`, `ActivityProtocolLaunch`, `RobloxApplication` from the combined loader | Implemented |
+| C5 Attach | `RobloxGuest` builds Roblox `Resources`/`AssetManager`, creates `RobloxApplication`, instantiates `MainGameActivity`, and calls the hidden `Activity.attach` with the guest activity token | Implemented, device-dependent |
+| C6 Frame | `RobloxGuest` walks the target decor for a `SurfaceView`/`TextureView` and probes a real frame with `PixelCopy` | Implemented, device-dependent |
 
 `Settings → Advanced → In-process host → Probe` runs C1–C4 and shows the report.
 The embedded display path also has a real GLES3 compositor: `GlCompositor.kt`
@@ -35,8 +35,19 @@ external-texture shader, and applies ACES tonemap, sharpen, saturation, and
 vignette before presenting on the `SurfaceView`. The `Shaders` setting controls
 it; if EGL or shader compilation fails, the host falls back to the direct
 surface path.
-`launchMode = "inproc"` runs the probe and then falls back to the embedded or
-external launch path, so the working display mode is not lost.
+`launchMode = "inproc"` now starts `RobloxGuestActivity` in Ginger's own
+process. It does not require root, Shizuku, or ADB. The guest activity shows
+C3/C5/C6 status, and back or Stop ends it.
+
+The combined loader is deliberate: `System.load` records the caller's class
+loader. Loading `libroblox.so` from a Ginger class would make JNI `FindClass`
+look only at Ginger's dex. `RobloxLoaderBridge` is a tiny Java class loaded by
+the combined loader, so Roblox's JNI sees Roblox's classes.
+
+C5 uses `HiddenApiBypass` for `Activity.attach` and `Resources` because those
+APIs are hidden. Debug builds are the supported target; a release build may be
+blocked by the platform's hidden-API policy. The host does not patch Play
+Integrity, PairIP, signature checks, or anti-cheat.
 
 ## What the probe prints
 
@@ -51,7 +62,8 @@ C3 passed: libroblox.so is mapped and JNI_OnLoad ran
 C4 partial: 5 class(es) resolved, 0 missing
   + com.roblox.client.startup.ActivitySplash
       extends ...
-Next gate C5: attach the activity to this process. Not attempted.
+C5: attached com.roblox.client.startup.MainGameActivity
+C6: frame captured from target SurfaceView
 ```
 
 The exact class list depends on the installed version. The report never says a
@@ -72,10 +84,12 @@ frame was rendered unless C6 actually happens.
 - The native library registers 597 JNI methods and expects the matching Java
   classes to be present under `com.roblox.client.*`.
 
-A real C5 needs a VirtualApp-style activity host: build `ActivityClientRecord`,
-call `ActivityThread.performLaunchActivity`, install a `Resources`/`AssetManager`
-for the Roblox APK, and keep the Roblox `Application` alive. That is a separate
-project, not a switch.
+C5 is a VirtualApp-style host, but it attaches the target activity directly to
+the guest activity's window token instead of replacing an `ActivityClientRecord`.
+That is enough for Android to accept the target window; it is not enough to
+guarantee Roblox's own package/process checks pass. If a check fails, the guest
+activity prints the exception and the separate `:crash` activity shows the stack
+trace. C6 is only reported after `PixelCopy` returns a real frame.
 
 ## What this deliberately does not do
 
@@ -85,6 +99,7 @@ project, not a switch.
 - Claim an FPS number inside Roblox that the host cannot measure.
 
 To inspect a real package before running the probe, use
-`scripts/roblox_apk.py`. The working embedded mode remains `VirtualDisplay` + `MediaProjection`, and the
-external mode remains `roblox://placeId=…`. The in-process probe is a real,
-inspectable step toward replacing them, not a fake launch.
+`scripts/roblox_apk.py`. The embedded mode remains `VirtualDisplay` + Shizuku,
+and external mode remains `roblox://placeId=…`. The in-process host is a real
+no-root attempt, not a fake launch, but it is experimental and may be rejected
+by Roblox's package/process checks.

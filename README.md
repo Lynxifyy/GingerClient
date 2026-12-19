@@ -61,10 +61,11 @@ its types across the boundary: the seam is a small C ABI in
   `workspace`, `Vector3`, and `Color3`, a JNI bridge, and a Compose explorer,
   inspector, script editor, output/command bar, and isometric viewport. See
   [docs/STUDIO.md](docs/STUDIO.md).
-- **In-process host probe** — package discovery, ABI split extraction, global
-  `dlopen` of the helper libraries, `System.load` of `libroblox.so`, and a
-  `DexClassLoader` probe of the real launcher classes. It is a probe, not a
-  frame: C5/C6 are documented and not claimed. See
+- **In-process host** — package discovery, ABI split extraction, global
+  `dlopen` of the helper libraries, a combined Ginger+Roblox class loader for
+  `libroblox.so`, Roblox `Resources`/`AssetManager`, `RobloxApplication`, a
+  C5 activity attach, and a C6 `PixelCopy` frame probe. No root and no Shizuku;
+  the debug build is the supported target. See
   [docs/INPROCESS_HOST.md](docs/INPROCESS_HOST.md) and
   [docs/ROBLOX_APK_ANALYSIS.md](docs/ROBLOX_APK_ANALYSIS.md). Inspect a
   package with `python3 scripts/roblox_apk.py <apk|xapk> --json out.json --md out.md`.
