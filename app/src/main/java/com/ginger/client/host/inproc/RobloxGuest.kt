@@ -318,6 +318,18 @@ class RobloxGuest(
         method.invoke(activity, *args)
     }
 
+    fun pause() {
+        runCatching { target?.let { lifecycle(it, "onPause") } }
+    }
+
+    fun resume() {
+        runCatching { target?.let { lifecycle(it, "onResume") } }
+    }
+
+    fun stop() {
+        runCatching { target?.let { lifecycle(it, "onStop") } }
+    }
+
     fun destroy() {
         runCatching {
             targetDecor?.let { target?.windowManager?.removeView(it) }

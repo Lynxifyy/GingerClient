@@ -320,6 +320,22 @@ class RobloxGuestActivity : Activity() {
         c.hide(WindowInsetsCompat.Type.systemBars())
     }
 
+    override fun onResume() {
+        super.onResume()
+        applyImmersive()
+        guest?.resume()
+    }
+
+    override fun onPause() {
+        guest?.pause()
+        super.onPause()
+    }
+
+    override fun onStop() {
+        guest?.stop()
+        super.onStop()
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) applyImmersive()
