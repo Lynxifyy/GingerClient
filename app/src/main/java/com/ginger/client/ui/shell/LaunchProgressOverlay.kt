@@ -25,6 +25,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -41,6 +42,9 @@ import com.ginger.client.ui.theme.LocalAccent
 fun LaunchProgressOverlay(state: AppState) {
     val visible = state.launchState is LaunchState.Running || state.launchState is LaunchState.Failed
     AnimatedVisibility(visible, enter = fadeIn(tween(180)), exit = fadeOut(tween(180))) {
+        val activity = LocalView.current.context.findActivity()
+        LaunchedEffect(Unit) { activity?.applyImmersive(true) }
+        DisposableEffect(Unit) { onDispose { activity?.applyImmersive(state.settings.fullscreen) } }
         val accent = LocalAccent.current.color
         val progress by animateFloatAsState(state.launchProgress.coerceIn(0f, 1f), tween(260), label = "launch-progress")
         val failed = state.launchState is LaunchState.Failed
