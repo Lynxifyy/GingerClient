@@ -34,32 +34,14 @@ impl PropValue {
                 }
                 if let (Some(r), Some(g), Some(b)) = (o.get("r"), o.get("g"), o.get("b")) {
                     return Some(PropValue::Color([
-                        r.as_f64()?, g.as_f64()?, b.as_f64()?, o.get("a").and_then(Value::as_f64).unwrap_or(1.0),
+                        r.as_f64()?,
+                        g.as_f64()?,
+                        b.as_f64()?,
+                        o.get("a").and_then(Value::as_f64).unwrap_or(1.0),
                     ]));
                 }
                 None
             }
-            _ => None,
-        }
-    }
-
-    pub fn as_number(&self) -> Option<f64> {
-        match self {
-            PropValue::Number(v) => Some(*v),
-            _ => None,
-        }
-    }
-
-    pub fn as_bool(&self) -> Option<bool> {
-        match self {
-            PropValue::Bool(v) => Some(*v),
-            _ => None,
-        }
-    }
-
-    pub fn as_text(&self) -> Option<&str> {
-        match self {
-            PropValue::Text(v) => Some(v),
             _ => None,
         }
     }
@@ -124,20 +106,29 @@ impl Document {
         let baseplate = doc.create_internal("Part", Some(workspace));
         if let Some(part) = doc.instances.get_mut(&baseplate) {
             part.name = "Baseplate".into();
-            part.props.insert("Position".into(), PropValue::Vector3([0.0, -0.5, 0.0]));
-            part.props.insert("Size".into(), PropValue::Vector3([64.0, 1.0, 64.0]));
-            part.props.insert("Color".into(), PropValue::Color([0.32, 0.34, 0.38, 1.0]));
+            part.props
+                .insert("Position".into(), PropValue::Vector3([0.0, -0.5, 0.0]));
+            part.props
+                .insert("Size".into(), PropValue::Vector3([64.0, 1.0, 64.0]));
+            part.props
+                .insert("Color".into(), PropValue::Color([0.32, 0.34, 0.38, 1.0]));
             part.props.insert("Anchored".into(), PropValue::Bool(true));
-            part.props.insert("CanCollide".into(), PropValue::Bool(true));
-            part.props.insert("Transparency".into(), PropValue::Number(0.0));
-            part.props.insert("Shape".into(), PropValue::Text("Block".into()));
+            part.props
+                .insert("CanCollide".into(), PropValue::Bool(true));
+            part.props
+                .insert("Transparency".into(), PropValue::Number(0.0));
+            part.props
+                .insert("Shape".into(), PropValue::Text("Block".into()));
         }
         let spawn = doc.create_internal("SpawnLocation", Some(workspace));
         if let Some(part) = doc.instances.get_mut(&spawn) {
             part.name = "SpawnLocation".into();
-            part.props.insert("Position".into(), PropValue::Vector3([0.0, 0.5, 0.0]));
-            part.props.insert("Size".into(), PropValue::Vector3([6.0, 1.0, 6.0]));
-            part.props.insert("Color".into(), PropValue::Color([0.22, 0.55, 0.95, 1.0]));
+            part.props
+                .insert("Position".into(), PropValue::Vector3([0.0, 0.5, 0.0]));
+            part.props
+                .insert("Size".into(), PropValue::Vector3([6.0, 1.0, 6.0]));
+            part.props
+                .insert("Color".into(), PropValue::Color([0.22, 0.55, 0.95, 1.0]));
             part.props.insert("Anchored".into(), PropValue::Bool(true));
         }
         let scripts = doc.service("ServerScriptService").unwrap_or(6);
@@ -151,14 +142,17 @@ impl Document {
     }
 
     fn push_instance(&mut self, id: u64, class: &str, name: &str, parent: Option<u64>) -> u64 {
-        self.instances.insert(id, Instance {
+        self.instances.insert(
             id,
-            class: class.into(),
-            name: name.into(),
-            parent,
-            props: BTreeMap::new(),
-            source: String::new(),
-        });
+            Instance {
+                id,
+                class: class.into(),
+                name: name.into(),
+                parent,
+                props: BTreeMap::new(),
+                source: String::new(),
+            },
+        );
         if id >= self.next_id {
             self.next_id = id + 1;
         }
@@ -200,7 +194,10 @@ impl Document {
             }
             "Frame" => {
                 p.insert("Size".into(), PropValue::Vector3([200.0, 100.0, 0.0]));
-                p.insert("BackgroundColor".into(), PropValue::Color([0.12, 0.12, 0.14, 1.0]));
+                p.insert(
+                    "BackgroundColor".into(),
+                    PropValue::Color([0.12, 0.12, 0.14, 1.0]),
+                );
                 p.insert("BackgroundTransparency".into(), PropValue::Number(0.0));
             }
             "Camera" => {
@@ -212,11 +209,19 @@ impl Document {
     }
 
     pub fn service(&self, class: &str) -> Option<u64> {
-        self.instances.values().find(|i| i.class == class).map(|i| i.id)
+        self.instances
+            .values()
+            .find(|i| i.class == class)
+            .map(|i| i.id)
     }
 
     pub fn children(&self, id: u64) -> Vec<u64> {
-        let mut out: Vec<u64> = self.instances.values().filter(|i| i.parent == Some(id)).map(|i| i.id).collect();
+        let mut out: Vec<u64> = self
+            .instances
+            .values()
+            .filter(|i| i.parent == Some(id))
+            .map(|i| i.id)
+            .collect();
         out.sort_unstable();
         out
     }
@@ -225,15 +230,20 @@ impl Document {
         let id = self.next_id;
         self.next_id += 1;
         let name = class.to_string();
-        let parent = parent.filter(|p| self.instances.contains_key(p)).or(Some(self.root));
-        self.instances.insert(id, Instance {
+        let parent = parent
+            .filter(|p| self.instances.contains_key(p))
+            .or(Some(self.root));
+        self.instances.insert(
             id,
-            class: class.into(),
-            name,
-            parent,
-            props: Self::default_props(class),
-            source: String::new(),
-        });
+            Instance {
+                id,
+                class: class.into(),
+                name,
+                parent,
+                props: Self::default_props(class),
+                source: String::new(),
+            },
+        );
         id
     }
 
@@ -268,7 +278,9 @@ impl Document {
             }
             return false;
         }
-        let Some(inst) = self.instances.get_mut(&id) else { return false };
+        let Some(inst) = self.instances.get_mut(&id) else {
+            return false;
+        };
         match key {
             "Name" => {
                 if let Some(v) = value.as_str() {
@@ -302,14 +314,17 @@ impl Document {
         let src = self.instances.get(&id)?.clone();
         let new_id = self.next_id;
         self.next_id += 1;
-        self.instances.insert(new_id, Instance {
-            id: new_id,
-            class: src.class,
-            name: format!("{} copy", src.name),
-            parent,
-            props: src.props,
-            source: src.source,
-        });
+        self.instances.insert(
+            new_id,
+            Instance {
+                id: new_id,
+                class: src.class,
+                name: format!("{} copy", src.name),
+                parent,
+                props: src.props,
+                source: src.source,
+            },
+        );
         for child in self.children(id) {
             self.clone_subtree(child, Some(new_id));
         }
@@ -344,21 +359,27 @@ impl Document {
     }
 
     pub fn undo(&mut self) -> bool {
-        let Some(prev) = self.history.pop() else { return false };
+        let Some(prev) = self.history.pop() else {
+            return false;
+        };
         let current = self.to_json_string();
         self.future.push(current);
         self.restore(&prev)
     }
 
     pub fn redo(&mut self) -> bool {
-        let Some(next) = self.future.pop() else { return false };
+        let Some(next) = self.future.pop() else {
+            return false;
+        };
         let current = self.to_json_string();
         self.history.push(current);
         self.restore(&next)
     }
 
     fn restore(&mut self, raw: &str) -> bool {
-        let Ok(mut next) = serde_json::from_str::<Document>(raw) else { return false };
+        let Ok(mut next) = serde_json::from_str::<Document>(raw) else {
+            return false;
+        };
         next.history = std::mem::take(&mut self.history);
         next.future = std::mem::take(&mut self.future);
         next.log = std::mem::take(&mut self.log);
@@ -375,7 +396,9 @@ impl Document {
     }
 
     pub fn load(&mut self, raw: &str) -> bool {
-        let Ok(next) = serde_json::from_str::<Document>(raw) else { return false };
+        let Ok(next) = serde_json::from_str::<Document>(raw) else {
+            return false;
+        };
         if !next.instances.contains_key(&next.root) {
             return false;
         }
@@ -389,9 +412,15 @@ impl Document {
 
     pub fn tree_json(&self) -> String {
         fn node(doc: &Document, id: u64) -> Value {
-            let Some(inst) = doc.instances.get(&id) else { return Value::Null };
+            let Some(inst) = doc.instances.get(&id) else {
+                return Value::Null;
+            };
             let children: Vec<Value> = doc.children(id).into_iter().map(|c| node(doc, c)).collect();
-            let props: Map<String, Value> = inst.props.iter().map(|(k, v)| (k.clone(), v.to_json())).collect();
+            let props: Map<String, Value> = inst
+                .props
+                .iter()
+                .map(|(k, v)| (k.clone(), v.to_json()))
+                .collect();
             json!({
                 "id": id,
                 "class": inst.class,
@@ -404,16 +433,24 @@ impl Document {
     }
 
     pub fn instance_json(&self, id: u64) -> String {
-        let Some(inst) = self.instances.get(&id) else { return "{}".into() };
-        let props: Map<String, Value> = inst.props.iter().map(|(k, v)| (k.clone(), v.to_json())).collect();
+        let Some(inst) = self.instances.get(&id) else {
+            return "{}".into();
+        };
+        let props: Map<String, Value> = inst
+            .props
+            .iter()
+            .map(|(k, v)| (k.clone(), v.to_json()))
+            .collect();
         json!({
             "id": inst.id,
             "class": inst.class,
+            "icon": Self::class_icon(&inst.class),
             "name": inst.name,
             "parent": inst.parent,
             "props": Value::Object(props),
             "source": inst.source,
-        }).to_string()
+        })
+        .to_string()
     }
 
     pub fn class_icon(class: &str) -> &'static str {

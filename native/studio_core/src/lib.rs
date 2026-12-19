@@ -13,7 +13,9 @@ pub struct StudioSession {
 }
 
 fn js(env: &mut JNIEnv, s: String) -> jstring {
-    env.new_string(s).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
+    env.new_string(s)
+        .map(|s| s.into_raw())
+        .unwrap_or(std::ptr::null_mut())
 }
 
 fn get(env: &mut JNIEnv, s: &JString) -> String {
@@ -21,7 +23,11 @@ fn get(env: &mut JNIEnv, s: &JString) -> String {
 }
 
 unsafe fn session<'a>(handle: jlong) -> Option<&'a StudioSession> {
-    if handle == 0 { None } else { Some(&*(handle as *const StudioSession)) }
+    if handle == 0 {
+        None
+    } else {
+        Some(&*(handle as *const StudioSession))
+    }
 }
 
 fn lock<'a>(session: &'a StudioSession) -> std::sync::MutexGuard<'a, Document> {
@@ -29,62 +35,141 @@ fn lock<'a>(session: &'a StudioSession) -> std::sync::MutexGuard<'a, Document> {
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_ginger_client_studio_StudioNative_nativeNew(_env: JNIEnv, _class: JClass) -> jlong {
-    Box::into_raw(Box::new(StudioSession { doc: Mutex::new(Document::new()) })) as jlong
+pub extern "system" fn Java_com_ginger_client_studio_StudioNative_nativeNew(
+    _env: JNIEnv,
+    _class: JClass,
+) -> jlong {
+    Box::into_raw(Box::new(StudioSession {
+        doc: Mutex::new(Document::new()),
+    })) as jlong
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_ginger_client_studio_StudioNative_nativeFree(_env: JNIEnv, _class: JClass, handle: jlong) {
+pub extern "system" fn Java_com_ginger_client_studio_StudioNative_nativeFree(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) {
     if handle != 0 {
-        unsafe { drop(Box::from_raw(handle as *mut StudioSession)); }
+        unsafe {
+            drop(Box::from_raw(handle as *mut StudioSession));
+        }
     }
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_ginger_client_studio_StudioNative_nativeTree(mut env: JNIEnv, _class: JClass, handle: jlong) -> jstring {
-    let Some(s) = (unsafe { session(handle) }) else { return js(&mut env, "{}".into()) };
+pub extern "system" fn Java_com_ginger_client_studio_StudioNative_nativeTree(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) -> jstring {
+    let Some(s) = (unsafe { session(handle) }) else {
+        return js(&mut env, "{}".into());
+    };
     js(&mut env, lock(s).tree_json())
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_ginger_client_studio_StudioNative_nativeGet(mut env: JNIEnv, _class: JClass, handle: jlong, id: jlong) -> jstring {
-    let Some(s) = (unsafe { session(handle) }) else { return js(&mut env, "{}".into()) };
+pub extern "system" fn Java_com_ginger_client_studio_StudioNative_nativeGet(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    id: jlong,
+) -> jstring {
+    let Some(s) = (unsafe { session(handle) }) else {
+        return js(&mut env, "{}".into());
+    };
     js(&mut env, lock(s).instance_json(id as u64))
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_ginger_client_studio_StudioNative_nativeCreate(mut env: JNIEnv, _class: JClass, handle: jlong, class: JString, parent: jlong) -> jlong {
-    let Some(s) = (unsafe { session(handle) }) else { return 0 };
+pub extern "system" fn Java_com_ginger_client_studio_StudioNative_nativeCreate(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    class: JString,
+    parent: jlong,
+) -> jlong {
+    let Some(s) = (unsafe { session(handle) }) else {
+        return 0;
+    };
     let class = get(&mut env, &class);
-    let parent = if parent > 0 { Some(parent as u64) } else { None };
+    let parent = if parent > 0 {
+        Some(parent as u64)
+    } else {
+        None
+    };
     lock(s).create(&class, parent) as jlong
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_ginger_client_studio_StudioNative_nativeSet(mut env: JNIEnv, _class: JClass, handle: jlong, id: jlong, key: JString, value: JString) -> jboolean {
-    let Some(s) = (unsafe { session(handle) }) else { return JNI_FALSE };
+pub extern "system" fn Java_com_ginger_client_studio_StudioNative_nativeSet(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    id: jlong,
+    key: JString,
+    value: JString,
+) -> jboolean {
+    let Some(s) = (unsafe { session(handle) }) else {
+        return JNI_FALSE;
+    };
     let key = get(&mut env, &key);
     let raw = get(&mut env, &value);
     let value: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
-    if lock(s).set(id as u64, &key, &value) { JNI_TRUE } else { JNI_FALSE }
+    if lock(s).set(id as u64, &key, &value) {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_ginger_client_studio_StudioNative_nativeRename(mut env: JNIEnv, _class: JClass, handle: jlong, id: jlong, name: JString) -> jboolean {
-    let Some(s) = (unsafe { session(handle) }) else { return JNI_FALSE };
+pub extern "system" fn Java_com_ginger_client_studio_StudioNative_nativeRename(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    id: jlong,
+    name: JString,
+) -> jboolean {
+    let Some(s) = (unsafe { session(handle) }) else {
+        return JNI_FALSE;
+    };
     let name = get(&mut env, &name);
-    if lock(s).rename(id as u64, &name) { JNI_TRUE } else { JNI_FALSE }
+    if lock(s).rename(id as u64, &name) {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_ginger_client_studio_StudioNative_nativeDelete(_env: JNIEnv, _class: JClass, handle: jlong, id: jlong) -> jboolean {
-    let Some(s) = (unsafe { session(handle) }) else { return JNI_FALSE };
-    if lock(s).delete(id as u64) { JNI_TRUE } else { JNI_FALSE }
+pub extern "system" fn Java_com_ginger_client_studio_StudioNative_nativeDelete(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    id: jlong,
+) -> jboolean {
+    let Some(s) = (unsafe { session(handle) }) else {
+        return JNI_FALSE;
+    };
+    if lock(s).delete(id as u64) {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_ginger_client_studio_StudioNative_nativeRun(mut env: JNIEnv, _class: JClass, handle: jlong, source: JString) -> jstring {
-    let Some(s) = (unsafe { session(handle) }) else { return js(&mut env, "[error] studio unavailable".into()) };
+pub extern "system" fn Java_com_ginger_client_studio_StudioNative_nativeRun(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    source: JString,
+) -> jstring {
+    let Some(s) = (unsafe { session(handle) }) else {
+        return js(&mut env, "[error] studio unavailable".into());
+    };
     let source = get(&mut env, &source);
     let out = {
         let mut doc = lock(s);
@@ -94,33 +179,76 @@ pub extern "system" fn Java_com_ginger_client_studio_StudioNative_nativeRun(mut 
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_ginger_client_studio_StudioNative_nativeUndo(_env: JNIEnv, _class: JClass, handle: jlong) -> jboolean {
-    let Some(s) = (unsafe { session(handle) }) else { return JNI_FALSE };
-    if lock(s).undo() { JNI_TRUE } else { JNI_FALSE }
+pub extern "system" fn Java_com_ginger_client_studio_StudioNative_nativeUndo(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) -> jboolean {
+    let Some(s) = (unsafe { session(handle) }) else {
+        return JNI_FALSE;
+    };
+    if lock(s).undo() {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_ginger_client_studio_StudioNative_nativeRedo(_env: JNIEnv, _class: JClass, handle: jlong) -> jboolean {
-    let Some(s) = (unsafe { session(handle) }) else { return JNI_FALSE };
-    if lock(s).redo() { JNI_TRUE } else { JNI_FALSE }
+pub extern "system" fn Java_com_ginger_client_studio_StudioNative_nativeRedo(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) -> jboolean {
+    let Some(s) = (unsafe { session(handle) }) else {
+        return JNI_FALSE;
+    };
+    if lock(s).redo() {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_ginger_client_studio_StudioNative_nativeSave(mut env: JNIEnv, _class: JClass, handle: jlong) -> jstring {
-    let Some(s) = (unsafe { session(handle) }) else { return js(&mut env, "{}".into()) };
+pub extern "system" fn Java_com_ginger_client_studio_StudioNative_nativeSave(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) -> jstring {
+    let Some(s) = (unsafe { session(handle) }) else {
+        return js(&mut env, "{}".into());
+    };
     js(&mut env, lock(s).save_pretty())
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_ginger_client_studio_StudioNative_nativeLoad(mut env: JNIEnv, _class: JClass, handle: jlong, raw: JString) -> jboolean {
-    let Some(s) = (unsafe { session(handle) }) else { return JNI_FALSE };
+pub extern "system" fn Java_com_ginger_client_studio_StudioNative_nativeLoad(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    raw: JString,
+) -> jboolean {
+    let Some(s) = (unsafe { session(handle) }) else {
+        return JNI_FALSE;
+    };
     let raw = get(&mut env, &raw);
-    if lock(s).load(&raw) { JNI_TRUE } else { JNI_FALSE }
+    if lock(s).load(&raw) {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_ginger_client_studio_StudioNative_nativeLog(mut env: JNIEnv, _class: JClass, handle: jlong) -> jstring {
-    let Some(s) = (unsafe { session(handle) }) else { return js(&mut env, String::new()) };
+pub extern "system" fn Java_com_ginger_client_studio_StudioNative_nativeLog(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) -> jstring {
+    let Some(s) = (unsafe { session(handle) }) else {
+        return js(&mut env, String::new());
+    };
     js(&mut env, lock(s).log.join("\n"))
 }
 
@@ -137,9 +265,16 @@ mod tests {
         );
         assert!(out.contains("hello studio"), "{out}");
         assert!(doc.instances.values().any(|i| i.name == "FromScript"));
-        let part = doc.instances.values().find(|i| i.name == "FromScript").unwrap();
+        let part = doc
+            .instances
+            .values()
+            .find(|i| i.name == "FromScript")
+            .unwrap();
         assert_eq!(part.class, "Part");
-        assert_eq!(part.props.get("Position"), Some(&model::PropValue::Vector3([1.0, 5.0, 2.0])));
+        assert_eq!(
+            part.props.get("Position"),
+            Some(&model::PropValue::Vector3([1.0, 5.0, 2.0]))
+        );
     }
 
     #[test]
