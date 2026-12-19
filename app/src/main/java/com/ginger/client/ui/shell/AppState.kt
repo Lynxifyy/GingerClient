@@ -24,7 +24,6 @@ import com.ginger.client.data.ProfileMeta
 import com.ginger.client.data.ProfileMetas
 import com.ginger.client.data.Settings
 import com.ginger.client.data.SettingsRepository
-import com.ginger.client.studio.StudioState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -56,7 +55,6 @@ class AppState(context: Context) {
     val accountStore = RobloxAccountStore(context)
     val engine = Engine()
     val host = com.ginger.client.host.RobloxHost(context)
-    val studio = StudioState(context)
     val bridge: ClientBridge = RealClientBridge(context, engine, settingsRepo, moduleStore, host)
     val appContext: Context = context.applicationContext
 
@@ -411,6 +409,5 @@ class AppState(context: Context) {
         setFrameReporting(false)
         bridge.stop()
         host.shutdown()
-        studio.close()
     }
 }
