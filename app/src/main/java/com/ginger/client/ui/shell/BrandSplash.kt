@@ -1,53 +1,67 @@
 package com.ginger.client.ui.shell
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Text
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.*
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.ginger.client.ui.components.GingerMark
-import com.ginger.client.ui.theme.GColor
-import com.ginger.client.ui.theme.GType
-import com.ginger.client.ui.theme.LocalAccent
+import com.ginger.client.R
 import kotlinx.coroutines.delay
 
-/** In-app brand splash. The platform splash covers process start; this covers the first frame. */
+/**
+ * The first-frame brand surface. It deliberately uses the same mark language
+ * as the launch overlay: a mostly transparent icon with a white/orange rim,
+ * and colour returning from the bottom as progress advances.
+ */
 @Composable
-fun BrandSplash() {
+fun BrandSplash(fullscreen: Boolean) {
     var visible by remember { mutableStateOf(true) }
     LaunchedEffect(Unit) { delay(850); visible = false }
-    AnimatedVisibility(visible, exit = fadeOut(tween(320))) {
-        Box(
-            Modifier.fillMaxSize().background(
-                Brush.radialGradient(listOf(Color(0xFF2A1B12), GColor.Bg, Color(0xFF08090B)), radius = 1400f)
-            ),
-            contentAlignment = Alignment.Center,
-        ) {
-            val pulse by rememberInfiniteTransition(label = "splash").animateFloat(
-                0.92f, 1.04f, infiniteRepeatable(tween(1100, easing = LinearEasing), RepeatMode.Reverse), label = "pulse",
+    val activity = LocalView.current.context.findActivity()
+    LaunchedEffect(Unit) { activity?.applyImmersive(true) }
+    DisposableEffect(Unit) { onDispose { activity?.applyImmersive(fullscreen) } }
+    var target by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(Unit) { target = 1f }
+    val fill by animateFloatAsState(target, tween(850, easing = LinearEasing), label = "brand-fill")
+    if (!visible) return
+    Box(
+        Modifier.fillMaxSize().background(
+            Brush.radialGradient(listOf(Color(0xFF1A120D), Color(0xFF0B0C10), Color(0xFF08090B)), radius = 1400f)
+        ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(Modifier.size(190.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxSize().border(1.dp, Color.White.copy(0.18f), CircleShape))
+            Box(Modifier.size(176.dp).border(1.5.dp, Color(0xFFF5A742).copy(0.58f), CircleShape))
+            val mark = painterResource(R.drawable.ginger_mark)
+            Image(
+                mark, null,
+                Modifier.fillMaxSize().padding(30.dp).alpha(0.31f),
+                colorFilter = ColorFilter.tint(Color.White),
             )
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                GingerMark(92.dp, Modifier.rotate(pulse * 2f - 2f))
-                Text("GingerClient", style = GType.Title.copy(fontSize = 24.sp, color = GColor.Text))
-                Text("low-end first", style = GType.Mid.copy(fontSize = 12.sp, color = LocalAccent.current.color))
-                Spacer(Modifier.height(8.dp))
-                CircularProgressIndicator(Modifier.size(18.dp), color = LocalAccent.current.color, strokeWidth = 2.dp)
-            }
+            Image(
+                mark, null,
+                Modifier.fillMaxSize().padding(30.dp).drawWithContent {
+                    clipRect(top = size.height * (1f - fill)) { this@drawWithContent.drawContent() }
+                },
+                colorFilter = ColorFilter.tint(Color(0xFFF5A742)),
+            )
         }
     }
 }

@@ -30,6 +30,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.ginger.client.R
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -53,8 +54,11 @@ class RobloxGuestActivity : Activity() {
     private lateinit var fill: ClipDrawable
     private lateinit var logView: TextView
     private lateinit var logScroll: ScrollView
+    private lateinit var logPanel: LinearLayout
+    private lateinit var actions: LinearLayout
     private var guest: RobloxGuest? = null
     private var pct = 0f
+    private var failed = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -74,10 +78,11 @@ class RobloxGuestActivity : Activity() {
         }
         root.addView(row, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
-        val logPanel = LinearLayout(this).apply {
+        logPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), dp(14), dp(14), dp(14))
             background = rounded(Color.rgb(20, 22, 27), dp(14), Color.rgb(46, 49, 58))
+            visibility = View.GONE
         }
         row.addView(logPanel, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.15f).apply { marginEnd = dp(18) })
         logPanel.addView(TextView(this).apply {
@@ -106,12 +111,18 @@ class RobloxGuestActivity : Activity() {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(Color.rgb(16, 18, 23))
-                setStroke(dp(1), Color.argb(110, 245, 167, 66))
+                setStroke(dp(1), Color.argb(90, 255, 255, 255))
             }
         }
-        center.addView(iconFrame, LinearLayout.LayoutParams(dp(190), dp(190)))
+        center.addView(iconFrame, LinearLayout.LayoutParams(dp(220), dp(220)))
+        iconFrame.addView(FrameLayout(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setStroke(dp(2), Color.argb(150, 245, 167, 66))
+            }
+        }, FrameLayout.LayoutParams(dp(204), dp(204), Gravity.CENTER))
         val mark = ContextCompat.getDrawable(this, R.drawable.ginger_mark)
-        val base = tinted(mark, Color.WHITE, 42)
+        val base = tinted(mark, Color.WHITE, 80)
         iconFrame.addView(ImageView(this).apply {
             setImageDrawable(base)
             scaleType = ImageView.ScaleType.FIT_CENTER
@@ -158,9 +169,10 @@ class RobloxGuestActivity : Activity() {
             progressTintList = android.content.res.ColorStateList.valueOf(Color.rgb(245, 167, 66))
         }
         center.addView(progress, LinearLayout.LayoutParams(dp(280), dp(6)).apply { topMargin = dp(18) })
-        val actions = LinearLayout(this).apply {
+        actions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
+            visibility = View.GONE
         }
         actions.addView(Button(this).apply {
             setText("Copy log")
@@ -185,17 +197,17 @@ class RobloxGuestActivity : Activity() {
             fail("Roblox is not installed (com.roblox.client).")
             return
         }
-        val load = RobloxNativeLoader.load(this, pkg) { step(it, null) }
-        if (!load.mainLoaded || load.loader == null) {
-            fail("C3 failed: ${load.errors.firstOrNull() ?: "libroblox.so did not load"}")
+        val prepared = RobloxNativeLoader.prepare(this, pkg) { step(it, null) }
+        if (prepared.main == null || prepared.loader == null) {
+            fail("C3 failed: ${prepared.errors.firstOrNull() ?: "libroblox.so is missing"}")
             return
         }
-        step("C3 passed: libroblox.so mapped", 0.55f)
+        step("Preparing Roblox application", 0.30f)
         main.post {
             val g = RobloxGuest(
                 host = this,
                 pkg = pkg,
-                load = load,
+                prepared = prepared,
                 onStep = { step(it, null) },
                 onGate = { name, text -> showGate(name, text) },
             )
@@ -206,6 +218,7 @@ class RobloxGuestActivity : Activity() {
 
     private fun step(text: String, value: Float?) {
         if (value != null) pct = value.coerceIn(0f, 1f)
+        stage(text)
         main.post {
             status.text = text
             progress.progress = (pct * 100).toInt()
@@ -232,12 +245,20 @@ class RobloxGuestActivity : Activity() {
     }
 
     private fun fail(reason: String) {
+        failed = true
+        stage("FAILED: $reason")
         main.post {
             status.text = reason
-            detail.text = "Open Ginger's crash screen or copy this log"
+            detail.text = "Copy this log before closing"
+            logPanel.visibility = View.VISIBLE
+            actions.visibility = View.VISIBLE
             log("ERROR: $reason", pct, true)
             Toast.makeText(this, reason, Toast.LENGTH_LONG).show()
         }
+    }
+
+    private fun stage(text: String) {
+        runCatching { File(filesDir, "inproc-stage.txt").writeText(text) }
     }
 
     private fun log(text: String, value: Float, error: Boolean = false) {
@@ -281,6 +302,7 @@ class RobloxGuestActivity : Activity() {
         guest?.destroy()
         guest = null
         io.shutdownNow()
+        if (!failed) runCatching { File(filesDir, "inproc-stage.txt").delete() }
         super.onDestroy()
     }
 

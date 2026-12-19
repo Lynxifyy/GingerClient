@@ -23,7 +23,7 @@ the native library is large, but the Java/GameActivity layer is the app.
 |---|---|---|
 | C1 Package | `RobloxPackage.find` reads the installed package, split APKs, ABI, launcher activity, game activity, and `android.app.lib_name` | Implemented |
 | C2 Extract | `RobloxNativeLoader.extract` reads `lib/<abi>/*.so` from the base and split APKs into `filesDir/roblox/<versionCode>/<abi>` | Implemented |
-| C3 Map | `RobloxNativeLoader.load` `dlopen`s every helper with `RTLD_NOW|RTLD_GLOBAL`, then loads `libroblox.so` through `RobloxLoaderBridge` inside the combined Ginger+Roblox class loader, so `JNI_OnLoad` can resolve Roblox classes | Implemented |
+| C3 Map | `RobloxNativeLoader.prepare` extracts the ABI split and creates the combined loader. `mapDependencies` `dlopen`s every helper with `RTLD_NOW|RTLD_GLOBAL`; `GameActivity.onCreate` then loads `libroblox.so` through the combined loader, so `JNI_OnLoad` runs after `RobloxApplication` exists | Implemented |
 | C4 Dex | `RobloxDexProbe` resolves `ActivitySplash`, `MainGameActivity`, `ActivityNativeMain`, `ActivityProtocolLaunch`, `RobloxApplication` from the combined loader | Implemented |
 | C5 Attach | `RobloxGuest` builds Roblox `Resources`/`AssetManager`, creates `RobloxApplication`, instantiates `MainGameActivity`, and calls the hidden `Activity.attach` with the guest activity token | Implemented, device-dependent |
 | C6 Frame | `RobloxGuest` walks the target decor for a `SurfaceView`/`TextureView` and probes a real frame with `PixelCopy` | Implemented, device-dependent |
@@ -48,6 +48,14 @@ C5 uses `HiddenApiBypass` for `Activity.attach` and `Resources` because those
 APIs are hidden. Debug builds are the supported target; a release build may be
 blocked by the platform's hidden-API policy. The host does not patch Play
 Integrity, PairIP, signature checks, or anti-cheat.
+
+The order is deliberate: create `RobloxApplication`, map the helper libraries,
+then attach `MainGameActivity`. `GameActivity` owns the `System.loadLibrary`
+call for `libroblox.so`, so `JNI_OnLoad` runs after the Application exists.
+Loading the main library first is what produced the instant return to the
+launcher after "Loading libroblox.so". A small `inproc-stage.txt` marker
+survives a native crash, so the next launch shows the exact stage instead of a
+silent restart.
 
 ## What the probe prints
 

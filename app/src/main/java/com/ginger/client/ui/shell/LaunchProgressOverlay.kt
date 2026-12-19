@@ -1,5 +1,6 @@
 package com.ginger.client.ui.shell
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -43,6 +44,7 @@ fun LaunchProgressOverlay(state: AppState) {
         val accent = LocalAccent.current.color
         val progress by animateFloatAsState(state.launchProgress.coerceIn(0f, 1f), tween(260), label = "launch-progress")
         val failed = state.launchState is LaunchState.Failed
+        BackHandler { if (failed) state.resetLaunch() else state.stopGame() }
         Row(
             Modifier.fillMaxSize().background(GColor.Bg.copy(0.985f)).padding(22.dp),
             horizontalArrangement = Arrangement.spacedBy(20.dp),
@@ -57,17 +59,18 @@ fun LaunchProgressOverlay(state: AppState) {
                     Box(
                         Modifier.fillMaxSize().clip(CircleShape)
                             .background(accent.copy(0.035f))
-                            .border(1.dp, accent.copy(0.42f), CircleShape),
+                            .border(1.dp, Color.White.copy(0.18f), CircleShape),
                     )
+                    Box(Modifier.size(196.dp).border(1.5.dp, Color(0xFFF5A742).copy(0.58f), CircleShape))
                     val mark = painterResource(R.drawable.ginger_mark)
                     Image(
                         mark, null,
-                        Modifier.fillMaxSize().padding(26.dp).alpha(0.16f),
+                        Modifier.fillMaxSize().padding(28.dp).alpha(0.31f),
                         colorFilter = ColorFilter.tint(Color.White),
                     )
                     Image(
                         mark, null,
-                        Modifier.fillMaxSize().padding(26.dp).drawWithContent {
+                        Modifier.fillMaxSize().padding(28.dp).drawWithContent {
                             clipRect(top = size.height * (1f - progress)) { this@drawWithContent.drawContent() }
                         },
                         colorFilter = ColorFilter.tint(accent),
@@ -95,13 +98,13 @@ fun LaunchProgressOverlay(state: AppState) {
                     Box(Modifier.fillMaxWidth(progress).fillMaxHeight().background(if (failed) GColor.Red else accent))
                 }
                 Spacer(Modifier.height(20.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (failed) {
+                if (failed) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         GButton("Retry", { state.launch() }, icon = com.ginger.client.ui.theme.GI.Refresh, kind = BtnKind.Primary)
                         GButton("Close", { state.resetLaunch() }, icon = com.ginger.client.ui.theme.GI.Close)
-                    } else {
-                        GButton("Stop", { state.stopGame() }, icon = com.ginger.client.ui.theme.GI.Stop, kind = BtnKind.Danger)
                     }
+                } else {
+                    Text("Back to cancel", style = GType.Label.copy(color = GColor.Low))
                 }
             }
         }

@@ -6,6 +6,18 @@ import java.io.File
 import java.io.FileOutputStream
 import java.util.zip.ZipFile
 
+/** Extracted libraries and the combined loader, before the main library is mapped. */
+data class PreparedLibraries(
+    val abi: String,
+    val libDir: File?,
+    val libs: List<File>,
+    val loader: ClassLoader?,
+    val bridge: Class<*>?,
+    val errors: List<String>,
+) {
+    val main: File? get() = libs.firstOrNull { it.name == "libroblox.so" }
+}
+
 data class NativeLoadReport(
     val abi: String,
     val libDir: File?,
@@ -26,54 +38,91 @@ data class NativeLoadReport(
  * Extracts the ABI split's native libraries and maps them in dependency order.
  * This is the same shape CaramelClient uses for Bedrock: extract, dlopen the
  * dependencies globally, then System.load the main library so its JNI_OnLoad runs.
+ *
+ * Preparation and loading are separate on purpose. Roblox's Application must
+ * exist before libroblox.so's JNI_OnLoad runs; loading first is what made the
+ * guest die immediately after the "Loading libroblox.so" line.
  */
 object RobloxNativeLoader {
-    @Volatile private var cached: NativeLoadReport? = null
+    @Volatile private var preparedCache: PreparedLibraries? = null
+    @Volatile private var loadedCache: NativeLoadReport? = null
 
-    fun load(context: Context, pkg: RobloxPackage, onProgress: (String) -> Unit = {}): NativeLoadReport {
-        cached?.takeIf { it.abi == pkg.abi && it.libDir?.path?.contains("/${pkg.versionCode}/") == true }?.let {
+    private fun samePackage(cached: PreparedLibraries, pkg: RobloxPackage): Boolean =
+        cached.abi == pkg.abi && cached.libDir?.path?.contains("/${pkg.versionCode}/") == true
+
+    fun prepare(context: Context, pkg: RobloxPackage, onProgress: (String) -> Unit = {}): PreparedLibraries {
+        preparedCache?.takeIf { samePackage(it, pkg) }?.let {
             onProgress("Reusing cached ${pkg.abi} libraries")
             return it
         }
         val errors = mutableListOf<String>()
-        if (!NativeBridge.available) {
-            return NativeLoadReport(pkg.abi, null, emptyList(), emptyList(), false, listOf("libginger.so is not loaded"))
-        }
         onProgress("Extracting ${pkg.abi} libraries")
         val dir = extract(context, pkg, errors)
         val libs = dir?.listFiles { f -> f.isFile && f.name.endsWith(".so") }?.sortedBy { it.name }.orEmpty()
-        val main = libs.firstOrNull { it.name == "libroblox.so" }
-        if (main == null) {
+        if (libs.none { it.name == "libroblox.so" }) {
             errors += "libroblox.so is not in ${pkg.abi} split"
-            return NativeLoadReport(pkg.abi, dir, libs.map { it.name }, emptyList(), false, errors)
-        }
-        val mapped = mutableListOf<String>()
-        libs.filter { it != main }.sortedBy { order(it.name) }.forEach { lib ->
-            onProgress("Mapping ${lib.name}")
-            val err = runCatching { NativeBridge.nativeDlopenGlobal(lib.absolutePath) }.getOrElse { it.message ?: "dlopen failed" }
-            if (err == null) mapped += lib.name else errors += "${lib.name}: $err"
         }
         onProgress("Creating Roblox class loader")
         val combined = runCatching { RobloxClassLoader.create(context, pkg, dir) }.getOrElse {
             errors += "combined class loader: ${it.message}"; null
         }
-        val loader = combined?.loader
+        val prepared = PreparedLibraries(pkg.abi, dir, libs, combined?.loader, combined?.bridge, errors)
+        preparedCache = prepared
+        return prepared
+    }
+
+    /** Map every helper library globally, but leave libroblox.so to GameActivity. */
+    fun mapDependencies(prepared: PreparedLibraries, onProgress: (String) -> Unit = {}): NativeLoadReport {
+        val errors = prepared.errors.toMutableList()
+        if (!NativeBridge.available) {
+            errors += "libginger.so is not loaded"
+            return NativeLoadReport(prepared.abi, prepared.libDir, prepared.libs.map { it.name }, emptyList(), false, errors)
+        }
+        val main = prepared.main
+        if (main == null) {
+            errors += "libroblox.so is not in ${prepared.abi} split"
+            return NativeLoadReport(prepared.abi, prepared.libDir, prepared.libs.map { it.name }, emptyList(), false, errors)
+        }
+        val mapped = mutableListOf<String>()
+        prepared.libs.filter { it != main }.sortedBy { order(it.name) }.forEach { lib ->
+            onProgress("Mapping ${lib.name}")
+            val err = runCatching { NativeBridge.nativeDlopenGlobal(lib.absolutePath) }.getOrElse { it.message ?: "dlopen failed" }
+            if (err == null) mapped += lib.name else errors += "${lib.name}: $err"
+        }
+        return NativeLoadReport(prepared.abi, prepared.libDir, prepared.libs.map { it.name }, mapped, false, errors, prepared.loader)
+    }
+
+    fun loadNative(prepared: PreparedLibraries, onProgress: (String) -> Unit = {}): NativeLoadReport {
+        loadedCache?.takeIf { it.abi == prepared.abi && it.mainLoaded }?.let {
+            onProgress("Reusing loaded libroblox.so")
+            return it
+        }
+        val base = mapDependencies(prepared, onProgress)
+        val errors = base.errors.toMutableList()
+        val main = prepared.main
+        if (main == null) return base
         var mainLoaded = false
-        if (combined != null) {
+        if (prepared.loader != null && prepared.bridge != null) {
             onProgress("Loading libroblox.so")
-            runCatching { RobloxClassLoader.load(combined.loader, combined.bridge, main.absolutePath) }
+            runCatching { RobloxClassLoader.load(prepared.loader, prepared.bridge, main.absolutePath) }
                 .onSuccess { mainLoaded = true }
                 .onFailure {
                     if (it.message?.contains("already loaded", ignoreCase = true) == true) mainLoaded = true
                     else errors += "RobloxLoaderBridge.load: ${it.message}"
                 }
-        }
-        if (!mainLoaded) {
+        } else {
             errors += "The combined Roblox class loader is required; System.load would bind JNI to Ginger's dex."
         }
-        return NativeLoadReport(pkg.abi, dir, libs.map { it.name }, mapped, mainLoaded, errors, loader)
-            .also { if (mainLoaded) cached = it }
+        val report = NativeLoadReport(
+            prepared.abi, prepared.libDir, prepared.libs.map { it.name }, base.mapped, mainLoaded, errors, prepared.loader,
+        )
+        if (mainLoaded) loadedCache = report
+        return report
     }
+
+    /** Probe convenience: prepare and load in one call. */
+    fun load(context: Context, pkg: RobloxPackage, onProgress: (String) -> Unit = {}): NativeLoadReport =
+        loadNative(prepare(context, pkg, onProgress), onProgress)
 
     private fun order(name: String): Int = when (name) {
         "libc++_shared.so" -> 0

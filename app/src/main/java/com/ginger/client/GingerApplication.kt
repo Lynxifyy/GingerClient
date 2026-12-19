@@ -18,6 +18,23 @@ class GingerApplication : Application() {
         super.onCreate()
         val name = if (Build.VERSION.SDK_INT >= 28) Application.getProcessName() else packageName
         if (name.endsWith(":crash")) return
+        val stage = File(filesDir, "inproc-stage.txt")
+        if (stage.isFile) {
+            val text = runCatching { stage.readText() }.getOrDefault("unknown stage")
+            runCatching {
+                File(filesDir, "last-crash.txt").writeText(
+                    "GingerClient in-process host died\nstage=$text\n\n" +
+                        "This is a native/process crash: no Java stack was written.\n" +
+                        "Attach adb logcat for the signal and tombstone.",
+                )
+                stage.delete()
+                startActivity(
+                    Intent(this, CrashActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
+                )
+            }
+            return
+        }
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
             runCatching {
                 val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())

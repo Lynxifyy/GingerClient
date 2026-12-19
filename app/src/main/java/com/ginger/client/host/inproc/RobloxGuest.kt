@@ -42,7 +42,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 class RobloxGuest(
     private val host: RobloxGuestActivity,
     private val pkg: RobloxPackage,
-    private val load: NativeLoadReport,
+    private val prepared: PreparedLibraries,
     private val onStep: (String) -> Unit,
     private val onGate: (String, String) -> Unit,
 ) {
@@ -71,12 +71,11 @@ class RobloxGuest(
         // The loader that ran JNI_OnLoad must be the loader that defines Roblox's
         // Java classes; a second DexClassLoader produces duplicate classes and
         // the native registrations point at the first copy.
-        val loader = load.loader ?: error("C3 did not create the combined Roblox class loader")
+        val loader = prepared.loader ?: error("C3 did not create the combined Roblox class loader")
         val resources = RobloxResources.create(host, pkg)
         val guestContext = RobloxContext(host, loader, resources.resources, resources.appInfo)
         onStep("C5: presenting Roblox package identity")
         presentPackageIdentity(resources.appInfo)
-        onGate("C3", load.gate)
         onStep("C5: creating Roblox Application")
         val instr = instrumentation()
         val appClass = listOf(
@@ -89,6 +88,9 @@ class RobloxGuest(
         application = app
         guestContext.application = app
         app.onCreate()
+        onStep("C3: mapping native dependencies")
+        val deps = RobloxNativeLoader.mapDependencies(prepared) { onStep(it) }
+        onGate("C3", "C3 passed: ${deps.mapped.size} helper libraries mapped; GameActivity loads libroblox.so")
         onStep("C5: instantiating ${pkg.gameActivity ?: "game activity"}")
         val activityName = pkg.gameActivity ?: pkg.launcherActivity ?: error("Roblox has no game activity")
         val info = activityInfo(activityName, resources.appInfo)
@@ -106,8 +108,9 @@ class RobloxGuest(
         attachActivity(activity, guestContext, instr, token, app, intent, info)
         target = activity
         onGate("C5", "attached $activityName")
-        onStep("C5: onCreate/onStart/onResume")
+        onStep("C5: GameActivity onCreate (loads libroblox.so)")
         lifecycle(activity, "onCreate", null)
+        onStep("C5: onStart/onResume")
         lifecycle(activity, "onStart")
         lifecycle(activity, "onResume")
         val decor = activity.window?.decorView

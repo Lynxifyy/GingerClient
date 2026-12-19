@@ -10,8 +10,9 @@ import android.content.Context
 object RobloxInProcessHost {
     fun probe(context: Context): String {
         val pkg = RobloxPackage.find(context) ?: return "Roblox is not installed (com.roblox.client)."
-        val load = RobloxNativeLoader.load(context, pkg)
-        val dex = RobloxDexProbe.probe(context, pkg, load.libDir, load.loader)
+        val prepared = RobloxNativeLoader.prepare(context, pkg)
+        val load = RobloxNativeLoader.mapDependencies(prepared)
+        val dex = RobloxDexProbe.probe(context, pkg, prepared.libDir, prepared.loader)
         return buildString {
             appendLine("In-process host probe")
             appendLine("Package: ${pkg.label}")
@@ -36,17 +37,18 @@ object RobloxInProcessHost {
         onStep("Reading Roblox package")
         val pkg = RobloxPackage.find(context) ?: return "Roblox is not installed (com.roblox.client)."
         onStep("Extracting ${pkg.abi} libraries")
-        val load = RobloxNativeLoader.load(context, pkg)
-        if (!load.mainLoaded) {
+        val prepared = RobloxNativeLoader.prepare(context, pkg)
+        val load = RobloxNativeLoader.mapDependencies(prepared)
+        if (prepared.main == null || prepared.loader == null) {
             return buildString {
                 appendLine("In-process host stopped at gate C3.")
                 appendLine("Package: ${pkg.label}")
                 appendLine("Mapped: ${load.mapped.joinToString().ifBlank { "none" }}")
-                load.errors.take(5).forEach { appendLine("! $it") }
+                prepared.errors.take(5).forEach { appendLine("! $it") }
             }.trim()
         }
         onStep("Resolving Roblox dex")
-        val dex = RobloxDexProbe.probe(context, pkg, load.libDir, load.loader)
+        val dex = RobloxDexProbe.probe(context, pkg, prepared.libDir, prepared.loader)
         return buildString {
             appendLine("In-process host reached gate C4.")
             appendLine("libroblox.so loaded (JNI_OnLoad ran).")
