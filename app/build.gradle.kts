@@ -83,6 +83,8 @@ dependencies {
     implementation("androidx.core:core-splashscreen:1.0.1")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.6")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.6")
+    // Experimental in-process host: attach Roblox's activity in Ginger's process.
+    implementation("org.lsposed.hiddenapibypass:hiddenapibypass:4.3")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
 

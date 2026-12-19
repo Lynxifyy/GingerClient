@@ -11,7 +11,7 @@ object RobloxInProcessHost {
     fun probe(context: Context): String {
         val pkg = RobloxPackage.find(context) ?: return "Roblox is not installed (com.roblox.client)."
         val load = RobloxNativeLoader.load(context, pkg)
-        val dex = RobloxDexProbe.probe(context, pkg, load.libDir)
+        val dex = RobloxDexProbe.probe(context, pkg, load.libDir, load.loader)
         return buildString {
             appendLine("In-process host probe")
             appendLine("Package: ${pkg.label}")
@@ -46,7 +46,7 @@ object RobloxInProcessHost {
             }.trim()
         }
         onStep("Resolving Roblox dex")
-        val dex = RobloxDexProbe.probe(context, pkg, load.libDir)
+        val dex = RobloxDexProbe.probe(context, pkg, load.libDir, load.loader)
         return buildString {
             appendLine("In-process host reached gate C4.")
             appendLine("libroblox.so loaded (JNI_OnLoad ran).")

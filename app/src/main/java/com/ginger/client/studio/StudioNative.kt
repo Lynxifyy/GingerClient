@@ -2,7 +2,12 @@ package com.ginger.client.studio
 
 /** JNI surface of native/studio_core. One handle per open document. */
 object StudioNative {
-    val available: Boolean = runCatching { System.loadLibrary("ginger_studio"); true }.getOrDefault(false)
+    val available: Boolean = runCatching {
+        System.loadLibrary("ginger_studio")
+        val h = nativeNew()
+        if (h != 0L) nativeFree(h)
+        h != 0L
+    }.getOrDefault(false)
 
     external fun nativeNew(): Long
     external fun nativeFree(handle: Long)

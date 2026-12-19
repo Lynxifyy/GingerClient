@@ -13,6 +13,7 @@ data class NativeLoadReport(
     val mapped: List<String>,
     val mainLoaded: Boolean,
     val errors: List<String>,
+    val loader: ClassLoader? = null,
 ) {
     val gate: String get() = when {
         mainLoaded -> "C3 passed: libroblox.so is mapped and JNI_OnLoad ran"
@@ -44,11 +45,24 @@ object RobloxNativeLoader {
             val err = runCatching { NativeBridge.nativeDlopenGlobal(lib.absolutePath) }.getOrElse { it.message ?: "dlopen failed" }
             if (err == null) mapped += lib.name else errors += "${lib.name}: $err"
         }
+        var loader: ClassLoader? = null
+        val combined = runCatching { RobloxClassLoader.create(context, pkg, dir) }.getOrElse {
+            errors += "combined class loader: ${it.message}"; null
+        }
+        loader = combined?.loader
         var mainLoaded = false
-        runCatching { System.load(main.absolutePath) }
-            .onSuccess { mainLoaded = true }
-            .onFailure { errors += "System.load(libroblox.so): ${it.message}" }
-        return NativeLoadReport(pkg.abi, dir, libs.map { it.name }, mapped, mainLoaded, errors)
+        if (combined != null) {
+            runCatching { RobloxClassLoader.load(combined.loader, combined.bridge, main.absolutePath) }
+                .onSuccess { mainLoaded = true }
+                .onFailure { errors += "RobloxLoaderBridge.load: ${it.message}" }
+        }
+        if (!mainLoaded) {
+            // Old path: enough for the C3 gate on devices that reject the combined loader.
+            runCatching { System.load(main.absolutePath) }
+                .onSuccess { mainLoaded = true }
+                .onFailure { errors += "System.load(libroblox.so): ${it.message}" }
+        }
+        return NativeLoadReport(pkg.abi, dir, libs.map { it.name }, mapped, mainLoaded, errors, loader)
     }
 
     private fun order(name: String): Int = when (name) {

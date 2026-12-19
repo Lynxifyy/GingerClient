@@ -28,7 +28,7 @@ data class StudioNode(
 
 class StudioState(private val context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var handle: Long = if (StudioNative.available) StudioNative.nativeNew() else 0L
+    private var handle: Long = if (StudioNative.available) runCatching { StudioNative.nativeNew() }.getOrDefault(0L) else 0L
 
     var tree by mutableStateOf<StudioNode?>(null)
         private set
@@ -55,10 +55,12 @@ class StudioState(private val context: Context) {
         val h = handle
         if (h == 0L) return
         scope.launch {
-            val raw = withContext(Dispatchers.IO) { StudioNative.nativeTree(h) }
-            tree = parseTree(raw)
-            val id = selectedId
-            if (id != null) selectedJson = withContext(Dispatchers.IO) { StudioNative.nativeGet(h, id) }
+            runCatching {
+                val raw = withContext(Dispatchers.IO) { StudioNative.nativeTree(h) }
+                tree = parseTree(raw)
+                val id = selectedId
+                if (id != null) selectedJson = withContext(Dispatchers.IO) { StudioNative.nativeGet(h, id) }
+            }.onFailure { status = "Studio core error: ${it.message}" }
             busy = false
         }
     }

@@ -28,9 +28,9 @@ object RobloxDexProbe {
         "com.roblox.client.RobloxApplication",
     )
 
-    fun probe(context: Context, pkg: RobloxPackage, nativeDir: File?): DexProbeReport {
+    fun probe(context: Context, pkg: RobloxPackage, nativeDir: File?, existing: ClassLoader? = null): DexProbeReport {
         val out = File(context.codeCacheDir, "roblox-dex").apply { mkdirs() }
-        val loader = runCatching {
+        val loader = existing ?: runCatching {
             DexClassLoader(pkg.baseApk.absolutePath, out.absolutePath, nativeDir?.absolutePath, context.classLoader)
         }.getOrElse { return DexProbeReport(emptyMap(), emptyMap(), "DexClassLoader: ${it.message}") }
         val classes = linkedMapOf<String, Boolean>()

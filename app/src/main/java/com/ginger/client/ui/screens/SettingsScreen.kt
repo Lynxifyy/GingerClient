@@ -102,7 +102,7 @@ fun SettingsScreen(state: AppState) {
                     Section.Advanced -> {
                         val access by rememberHostAccess(state.host)
                         SettingRow("Launch mode", "Auto runs Roblox inside Ginger when Shizuku is ready, otherwise opens the Roblox app") {
-                            val names = mapOf("auto" to "Auto", "embedded" to "Embedded only", "external" to "Open Roblox app", "inproc" to "In-process probe")
+                            val names = mapOf("auto" to "Auto", "embedded" to "Embedded only", "external" to "Open Roblox app", "inproc" to "In-process (experimental)")
                             GSelect(names[s.launchMode] ?: "Auto", names.values.toList(), { v -> set { it.copy(launchMode = names.entries.first { e -> e.value == v }.key) } }, Modifier.width(180.dp))
                         }
                         SettingRow("Shizuku", "Needed to run Roblox on a Ginger virtual display") {
@@ -112,7 +112,7 @@ fun SettingsScreen(state: AppState) {
                                 com.ginger.client.host.HostAccess.Unavailable -> Tag(if (state.host.shizukuInstalled()) "Not running" else "Not installed", false)
                             }
                         }
-                        SettingRow("In-process host", "Extract Roblox's ABI libraries, map them, and name the first missing Java class") {
+                        SettingRow("In-process host", "No root: load Roblox's dex/resources in Ginger and attach its game activity (experimental)") {
                             GButton("Probe", { state.probeInProcess() }, height = 30.dp)
                         }
                         InfoRow("Native engine", if (NativeBridge.available) "online" else "not built", if (NativeBridge.available) GColor.Green else GColor.Amber)

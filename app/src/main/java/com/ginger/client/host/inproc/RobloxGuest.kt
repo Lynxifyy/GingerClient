@@ -1,0 +1,267 @@
+package com.ginger.client.host.inproc
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.app.Application
+import android.app.Instrumentation
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Binder
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.view.PixelCopy
+import android.view.SurfaceView
+import android.view.TextureView
+import android.view.View
+import android.view.ViewGroup
+import android.view.Window
+import android.view.WindowManager
+import org.lsposed.hiddenapibypass.HiddenApiBypass
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Best-effort C5/C6 host.
+ *
+ * C5 creates Roblox's activity object with Roblox's dex, resources and
+ * Application, then attaches it to the token of [RobloxGuestActivity] so the
+ * system accepts its window. C6 probes the first real frame from a SurfaceView
+ * or TextureView the target creates.
+ *
+ * No root, no Shizuku, no ptrace, no memory patching. This is an activity host,
+ * not an anti-cheat bypass.
+ */
+@SuppressLint("PrivateApi", "DiscouragedApi")
+class RobloxGuest(
+    private val host: RobloxGuestActivity,
+    private val pkg: RobloxPackage,
+    private val load: NativeLoadReport,
+    private val onStep: (String) -> Unit,
+    private val onGate: (String, String) -> Unit,
+) {
+    private val main = Handler(Looper.getMainLooper())
+    private var application: Application? = null
+    private var target: Activity? = null
+    private var targetDecor: View? = null
+    private val frameProbeStarted = AtomicBoolean(false)
+
+    fun attach(placeId: Long?) {
+        onStep("C5: preparing Roblox class loader")
+        val cl = RobloxClassLoader.create(host, pkg, load.libDir)
+        val resources = RobloxResources.create(host, pkg)
+        val guestContext = RobloxContext(host, cl.loader, resources.resources, resources.appInfo)
+        onGate("C3", load.gate)
+        onStep("C5: creating Roblox Application")
+        val instr = instrumentation()
+        val app = instr.newApplication(cl.loader, "com.roblox.client.RobloxApplication", guestContext)
+        application = app
+        app.onCreate()
+        onStep("C5: instantiating ${pkg.gameActivity ?: "game activity"}")
+        val activityName = pkg.gameActivity ?: pkg.launcherActivity ?: error("Roblox has no game activity")
+        val info = activityInfo(activityName, resources.appInfo)
+        val intent = Intent(Intent.ACTION_MAIN).apply {
+            setClassName(RobloxPackage.PACKAGE, activityName)
+            addCategory(Intent.CATEGORY_LAUNCHER)
+            if (placeId != null) {
+                data = Uri.parse("roblox://placeId=$placeId")
+                putExtra("placeId", placeId)
+                putExtra("com.roblox.client.startup.PlaceId", placeId)
+            }
+        }
+        val activity = instr.newActivity(cl.loader, activityName, intent)
+        val token = host.window.attributes.token ?: Binder()
+        attachActivity(activity, guestContext, instr, token, app, intent, info)
+        target = activity
+        onGate("C5", "attached $activityName")
+        onStep("C5: onCreate/onStart/onResume")
+        lifecycle(activity, "onCreate", null)
+        lifecycle(activity, "onStart")
+        lifecycle(activity, "onResume")
+        val decor = activity.window?.decorView
+        if (decor == null) {
+            onGate("C6", "failed: target activity created no window")
+            return
+        }
+        targetDecor = decor
+        val wm = activity.windowManager
+        val lp = activity.window.attributes
+        lp.width = WindowManager.LayoutParams.MATCH_PARENT
+        lp.height = WindowManager.LayoutParams.MATCH_PARENT
+        lp.token = token
+        lp.packageName = RobloxPackage.PACKAGE
+        wm.addView(decor, lp)
+        onGate("C5", "window attached to ${activityName}")
+        probeFrame(decor)
+    }
+
+    private fun instrumentation(): Instrumentation {
+        val atClass = Class.forName("android.app.ActivityThread")
+        val at = atClass.getMethod("currentActivityThread").invoke(null)
+        val field = atClass.getDeclaredField("mInstrumentation").apply { isAccessible = true }
+        return field.get(at) as Instrumentation
+    }
+
+    private fun activityInfo(name: String, appInfo: android.content.pm.ApplicationInfo): ActivityInfo {
+        val pm = host.packageManager
+        val flags = if (Build.VERSION.SDK_INT >= 33) {
+            PackageManager.ComponentInfoFlags.of(PackageManager.GET_META_DATA.toLong())
+        } else {
+            null
+        }
+        val info = if (Build.VERSION.SDK_INT >= 33) {
+            pm.getActivityInfo(ComponentName(RobloxPackage.PACKAGE, name), flags!!)
+        } else {
+            @Suppress("DEPRECATION")
+            pm.getActivityInfo(ComponentName(RobloxPackage.PACKAGE, name), PackageManager.GET_META_DATA)
+        }
+        info.applicationInfo = appInfo
+        if (info.theme == 0) info.theme = appInfo.theme
+        return info
+    }
+
+    /**
+     * Activity.attach is hidden. The parameter list changes across releases, so
+     * map by type and position instead of pinning one signature.
+     */
+    private fun attachActivity(
+        activity: Activity,
+        context: Context,
+        instr: Instrumentation,
+        token: IBinder,
+        app: Application,
+        intent: Intent,
+        info: ActivityInfo,
+    ) {
+        if (Build.VERSION.SDK_INT >= 28) {
+            HiddenApiBypass.addHiddenApiExemptions(
+                "Landroid/app/Activity;",
+                "Landroid/app/ActivityThread;",
+                "Landroid/app/Instrumentation;",
+                "Landroid/app/Application;",
+                "Landroid/content/res/Resources;",
+                "Landroid/content/res/AssetManager;",
+            )
+        }
+        val atClass = Class.forName("android.app.ActivityThread")
+        val at = atClass.getMethod("currentActivityThread").invoke(null)
+        val method = Activity::class.java.declaredMethods
+            .filter { it.name == "attach" }
+            .maxByOrNull { it.parameterCount }
+            ?: error("Activity.attach is unavailable")
+        method.isAccessible = true
+        var binderSeen = 0
+        val args = method.parameterTypes.map { type ->
+            when {
+                type == Application::class.java -> app
+                type == Activity::class.java -> null
+                type == Intent::class.java -> intent
+                type == ActivityInfo::class.java -> info
+                type == CharSequence::class.java -> "Roblox"
+                type == Configuration::class.java -> Configuration(host.resources.configuration)
+                type == Window::class.java -> null
+                type.name == "android.app.ActivityThread" -> at
+                type == Instrumentation::class.java -> instr
+                type == IBinder::class.java -> if (binderSeen++ == 0) token else null
+                type == Int::class.javaPrimitiveType -> 0
+                type == Boolean::class.javaPrimitiveType -> false
+                type == String::class.java -> null
+                type == Any::class.java -> null
+                type.name.contains("IVoiceInteractor") -> null
+                type.name.contains("ActivityConfigCallback") -> null
+                type == List::class.java -> null
+                Context::class.java.isAssignableFrom(type) -> context
+                else -> null
+            }
+        }.toTypedArray()
+        method.invoke(activity, *args)
+    }
+
+    private fun probeFrame(root: View) {
+        if (!frameProbeStarted.compareAndSet(false, true)) return
+        var attempts = 0
+        fun tick() {
+            attempts++
+            val surface = findSurface(root)
+            val texture = findTexture(root)
+            if (surface?.holder?.surface?.isValid == true) {
+                val bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+                runCatching {
+                    PixelCopy.request(surface, bitmap, { result ->
+                        if (result == PixelCopy.SUCCESS) {
+                            onGate("C6", "frame captured from target SurfaceView")
+                        } else if (attempts < 20) {
+                            main.postDelayed({ tick() }, 500)
+                        } else {
+                            onGate("C6", "pending: PixelCopy result=$result")
+                        }
+                    }, main)
+                }.onFailure { onGate("C6", "pending: ${it.message}") }
+                return
+            }
+            if (texture?.isAvailable == true) {
+                val bitmap = runCatching { texture.bitmap }.getOrNull()
+                if (bitmap != null) {
+                    onGate("C6", "frame captured from target TextureView")
+                    return
+                }
+            }
+            if (attempts < 20) {
+                main.postDelayed({ tick() }, 500)
+            } else {
+                onGate("C6", "pending: no target SurfaceView/TextureView")
+            }
+        }
+        main.postDelayed({ tick() }, 300)
+    }
+
+    private fun findSurface(view: View): SurfaceView? {
+        if (view is SurfaceView) return view
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) findSurface(view.getChildAt(i))?.let { return it }
+        }
+        return null
+    }
+
+    private fun findTexture(view: View): TextureView? {
+        if (view is TextureView) return view
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) findTexture(view.getChildAt(i))?.let { return it }
+        }
+        return null
+    }
+
+    private fun lifecycle(activity: Activity, name: String, vararg args: Any?) {
+        val types = args.map { arg ->
+            when (arg) {
+                null -> android.os.Bundle::class.java
+                else -> arg.javaClass
+            }
+        }.toTypedArray()
+        val method = Activity::class.java.getDeclaredMethod(name, *types).apply { isAccessible = true }
+        method.invoke(activity, *args)
+    }
+
+    fun destroy() {
+        runCatching {
+            targetDecor?.let { target?.windowManager?.removeView(it) }
+        }
+        runCatching {
+            target?.let {
+                lifecycle(it, "onPause")
+                lifecycle(it, "onStop")
+                lifecycle(it, "onDestroy")
+            }
+        }
+        runCatching { application?.onTerminate() }
+        target = null
+        targetDecor = null
+        application = null
+    }
+}

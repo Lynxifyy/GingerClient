@@ -105,10 +105,14 @@ class RealClientBridge(
         }
 
         if (options.launchMode == "inproc") {
-            onEvent(LaunchEvent.Progress("Probing in-process host", 0.90f))
-            val report = runCatching { com.ginger.client.host.inproc.RobloxInProcessHost.probe(context) }.getOrElse { "probe failed: ${it.message}" }
-            val gate = report.lineSequence().firstOrNull { it.startsWith("C3") || it.startsWith("C4") } ?: "no gate result"
-            onEvent(LaunchEvent.Progress("In-process: $gate", 0.93f))
+            onEvent(LaunchEvent.Progress("Starting in-process Roblox host", 0.90f))
+            val started = com.ginger.client.host.inproc.RobloxGuestActivity.start(context, options.placeId)
+            if (!started) {
+                onEvent(LaunchEvent.Failed("Could not start the in-process host activity."))
+                return false
+            }
+            onEvent(LaunchEvent.Launched)
+            return true
         }
         onEvent(LaunchEvent.Progress("Handing off to Roblox", 0.95f))
         runCatching {

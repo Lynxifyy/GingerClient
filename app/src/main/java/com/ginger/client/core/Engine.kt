@@ -137,5 +137,6 @@ class Engine {
 
     fun modulesJson(): String = if (handle != 0L) NativeBridge.nativeModules(handle) else "[]"
 
-    fun buildInfo(): String = if (NativeBridge.available) NativeBridge.nativeBuildInfo() else "native engine not built"
+    fun buildInfo(): String =
+        if (NativeBridge.available) runCatching { NativeBridge.nativeBuildInfo() }.getOrDefault("native engine error") else "native engine not built"
 }
