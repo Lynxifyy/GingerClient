@@ -35,8 +35,10 @@ external-texture shader, and applies ACES tonemap, sharpen, saturation, and
 vignette before presenting on the `SurfaceView`. The `Shaders` setting controls
 it; if EGL or shader compilation fails, the host falls back to the direct
 surface path.
-`launchMode = "inproc"` now starts `RobloxGuestActivity` in Ginger's own
-process. It does not require root, Shizuku, or ADB. The guest activity shows
+`launchMode = "inproc"` now starts `RobloxGuestActivity` in a dedicated process
+named `com.roblox.client`. It does not require root, Shizuku, or ADB. The
+process name matters because Roblox's native layer reads it during startup; it
+also means a native crash cannot take down the Ginger launcher. The guest activity shows
 C3/C5/C6 status, and back or Stop ends it.
 
 The combined loader is deliberate: `System.load` records the caller's class

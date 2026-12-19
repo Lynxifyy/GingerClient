@@ -46,6 +46,7 @@
              its game activity inside Ginger's process. No root and no Shizuku. -->
         <activity
             android:name=".host.inproc.RobloxGuestActivity"
+            android:process="com.roblox.client"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|density|uiMode"
             android:exported="false"
             android:hardwareAccelerated="true"
