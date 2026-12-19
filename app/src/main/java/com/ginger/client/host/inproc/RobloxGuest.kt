@@ -73,6 +73,8 @@ class RobloxGuest(
         // the native registrations point at the first copy.
         val loader = prepared.loader ?: error("C3 did not create the combined Roblox class loader")
         val resources = RobloxResources.create(host, pkg)
+        val kotlin = runCatching { Class.forName("kotlin.text.StringsKt", false, loader) }.getOrNull()
+        onStep("C5: Kotlin stdlib ${kotlin?.protectionDomain?.codeSource?.location ?: "not resolved"}")
         val guestContext = RobloxContext(host, loader, resources.resources, resources.appInfo)
         onStep("C5: presenting Roblox package identity")
         presentPackageIdentity(resources.appInfo)
@@ -136,12 +138,17 @@ class RobloxGuest(
      * not modify the APK, signature, or integrity response.
      */
     private fun presentPackageIdentity(appInfo: android.content.pm.ApplicationInfo) {
+        val atClass = runCatching { Class.forName("android.app.ActivityThread") }.getOrNull() ?: return
+        val at = runCatching { atClass.getMethod("currentActivityThread").invoke(null) }.getOrNull() ?: return
+        // The field name changes between releases and is absent on some Android
+        // builds. The guest process is already named com.roblox.client, so a
+        // missing field is not fatal; still update the bound ApplicationInfo.
         runCatching {
-            val atClass = Class.forName("android.app.ActivityThread")
-            val at = atClass.getMethod("currentActivityThread").invoke(null)
             val processField = atClass.getDeclaredField("sCurrentProcessName").apply { isAccessible = true }
             savedProcessName = processField.get(null)
             processField.set(null, RobloxPackage.PACKAGE)
+        }
+        runCatching {
             val bindField = atClass.getDeclaredField("mBoundApplication").apply { isAccessible = true }
             val bind = bindField.get(at) ?: return@runCatching
             boundApplication = bind
@@ -151,15 +158,17 @@ class RobloxGuest(
             val info = bind.javaClass.getDeclaredField("appInfo").apply { isAccessible = true }
             savedBoundAppInfo = info.get(bind)
             info.set(bind, appInfo)
-        }.onFailure { onStep("C5: package identity not changed (${it.message})") }
+        }.onFailure { onStep("C5: bound app identity not changed (${it.message})") }
     }
 
     private fun restorePackageIdentity() {
         runCatching {
             val atClass = Class.forName("android.app.ActivityThread")
             val at = atClass.getMethod("currentActivityThread").invoke(null)
-            val processField = atClass.getDeclaredField("sCurrentProcessName").apply { isAccessible = true }
-            processField.set(null, savedProcessName)
+            runCatching {
+                val processField = atClass.getDeclaredField("sCurrentProcessName").apply { isAccessible = true }
+                processField.set(null, savedProcessName)
+            }
             val bind = boundApplication ?: return@runCatching
             val name = bind.javaClass.getDeclaredField("processName").apply { isAccessible = true }
             name.set(bind, savedBoundProcess)

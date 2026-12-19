@@ -25,9 +25,13 @@ object RobloxClassLoader {
         private val bridgeName: String,
     ) : DexClassLoader(dexPath, optimizedDirectory, librarySearchPath, parent) {
         override fun loadClass(name: String, resolve: Boolean): Class<*> {
-            if (name == bridgeName) {
+            // Roblox ships its own Kotlin runtime. Parent-first resolves
+            // kotlin.text.StringsKt to Ginger's newer stdlib, whose internal
+            // method names differ, producing NoSuchMethodError during
+            // RobloxApplication.onCreate. Load Roblox's copy first.
+            if (name == bridgeName || name.startsWith("kotlin.") || name.startsWith("kotlinx.")) {
                 findLoadedClass(name)?.let { return it }
-                return findClass(name)
+                runCatching { findClass(name) }.getOrNull()?.let { return it }
             }
             return super.loadClass(name, resolve)
         }
@@ -35,7 +39,9 @@ object RobloxClassLoader {
 
     fun create(context: Context, pkg: RobloxPackage, libDir: File?): Result {
         val appApk = File(context.applicationInfo.sourceDir)
-        val path = (listOf(appApk) + pkg.apks).distinctBy { it.absolutePath }
+        // Roblox's dex must come first so its Kotlin stdlib wins over Ginger's.
+        // The bridge is still found later in appApk.
+        val path = (pkg.apks + appApk).distinctBy { it.absolutePath }
             .joinToString(File.pathSeparator) { it.absolutePath }
         val out = File(context.codeCacheDir, "roblox-guest-dex").apply { mkdirs() }
         val loader = GuestLoader(path, out.absolutePath, libDir?.absolutePath, context.classLoader, BRIDGE)
