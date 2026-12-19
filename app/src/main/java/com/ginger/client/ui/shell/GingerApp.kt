@@ -44,6 +44,7 @@ fun GingerApp(state: AppState) {
                 }
                 InfoWindow(state.infoOpen, state.bridge.robloxVersion() ?: "not installed", state.engine.buildInfo()) { state.infoOpen = false }
                 BrandSplash()
+                LaunchProgressOverlay(state)
             }
         }
     }

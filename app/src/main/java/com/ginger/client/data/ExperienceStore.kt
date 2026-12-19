@@ -155,7 +155,10 @@ object RobloxApi {
         val creator = d.optJSONObject("creator")
         val icon = get("https://thumbnails.roblox.com/v1/games/icons?universeIds=$u&returnPolicy=PlaceHolder&size=256x256&format=Png&isCircular=false")
             ?.let { runCatching { JSONObject(it).getJSONArray("data").getJSONObject(0).getString("imageUrl") }.getOrNull() }
-        if (icon != null) iconUrls["u$u"] = icon
+        if (icon != null) {
+            iconUrls["u$u"] = icon
+            iconUrls["p$placeId"] = icon
+        }
         return Experience(
             placeId = placeId,
             name = d.optString("name", "Place $placeId"),
@@ -175,7 +178,10 @@ object RobloxApi {
         if (root > 0) placeByUniverse[universeId] = root
         val icon = get("https://thumbnails.roblox.com/v1/games/icons?universeIds=$universeId&returnPolicy=PlaceHolder&size=256x256&format=Png&isCircular=false")
             ?.let { runCatching { JSONObject(it).getJSONArray("data").getJSONObject(0).getString("imageUrl") }.getOrNull() }
-        if (icon != null) iconUrls["u$universeId"] = icon
+        if (icon != null) {
+            iconUrls["u$universeId"] = icon
+            if (root > 0) iconUrls["p$root"] = icon
+        }
         return Experience(
             placeId = root,
             name = d.optString("name", "Universe $universeId"),
@@ -251,7 +257,20 @@ object RobloxApi {
     fun icon(placeId: Long): Bitmap? {
         val key = "p$placeId"
         icons[key]?.let { return it }
-        val url = iconUrls[key] ?: run { lookup(placeId); iconUrls[key] } ?: return null
+        var url = iconUrls[key]
+        if (url == null) {
+            // lookup() caches under the universe id; the place key is only an alias.
+            val u = universeId(placeId)
+            if (u != null) {
+                url = iconUrls["u$u"]
+                if (url == null) {
+                    lookup(placeId)
+                    url = iconUrls["u$u"]
+                }
+                if (url != null) iconUrls[key] = url
+            }
+        }
+        if (url == null) return null
         val bmp = runCatching { URL(url).openStream().use { BitmapFactory.decodeStream(it) } }.getOrNull() ?: return null
         icons[key] = bmp
         return bmp

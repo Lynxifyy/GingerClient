@@ -94,8 +94,13 @@ trace. C6 is only reported after `PixelCopy` returns a real frame.
 ## What this deliberately does not do
 
 - Patch Play Integrity, PairIP, or any signature check.
-- Spoof `com.roblox.client` or run a modified Roblox.
+- Run a modified Roblox APK.
 - Read or export cookies, tokens, or account credentials.
+
+C5 does present Roblox's own package identity (`ActivityThread.currentProcessName`
+and the bound `ApplicationInfo`) to Roblox's Java layer, because that layer reads
+those values during startup. It does not alter the APK, its signature, or the
+integrity response.
 - Claim an FPS number inside Roblox that the host cannot measure.
 
 To inspect a real package before running the probe, use

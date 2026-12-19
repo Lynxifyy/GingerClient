@@ -1,5 +1,7 @@
 package com.ginger.client.ui.shell
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
@@ -20,6 +22,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -46,6 +49,7 @@ private val FunFacts = listOf(
 @Composable
 fun InfoWindow(visible: Boolean, robloxVersion: String, engineInfo: String, onClose: () -> Unit) {
     val clip = LocalClipboardManager.current
+    val context = LocalContext.current
     var fact by remember { mutableIntStateOf(0) }
     LaunchedEffect(visible) {
         while (visible) {
@@ -99,6 +103,7 @@ private fun AboutContent(
     modifier: Modifier,
 ) {
     val accent = LocalAccent.current.color
+    val context = LocalContext.current
     val shift by rememberInfiniteTransition(label = "about").animateFloat(
         0f, 1f, infiniteRepeatable(tween(7000, easing = LinearEasing), RepeatMode.Restart), label = "shift",
     )
@@ -133,8 +138,13 @@ private fun AboutContent(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             GButton("Copy info", { clip.setText(AnnotatedString(rows.joinToString("\n") { "${it.first}: ${it.second}" })) }, icon = GI.Copy, height = 32.dp)
             GButton("GitHub", {
-                // Kept as a label; the app has no browser dependency here.
-            }, icon = GI.Globe, height = 32.dp)
+                runCatching {
+                    context.startActivity(
+                        Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Lynxifyy/GingerClient"))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                }
+            }, icon = GI.GitHub, height = 32.dp)
             GButton("Close", onClose, icon = GI.Check, kind = BtnKind.Primary, height = 32.dp)
         }
     }

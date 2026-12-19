@@ -51,17 +51,43 @@ class RobloxGuest(
     private var target: Activity? = null
     private var targetDecor: View? = null
     private val frameProbeStarted = AtomicBoolean(false)
+    private var savedProcessName: Any? = null
+    private var savedBoundProcess: Any? = null
+    private var savedBoundAppInfo: Any? = null
+    private var boundApplication: Any? = null
 
     fun attach(placeId: Long?) {
-        onStep("C5: preparing Roblox class loader")
-        val cl = RobloxClassLoader.create(host, pkg, load.libDir)
+        if (Build.VERSION.SDK_INT >= 28) {
+            HiddenApiBypass.addHiddenApiExemptions(
+                "Landroid/app/Activity;",
+                "Landroid/app/ActivityThread;",
+                "Landroid/app/Instrumentation;",
+                "Landroid/app/Application;",
+                "Landroid/content/res/Resources;",
+                "Landroid/content/res/AssetManager;",
+            )
+        }
+        onStep("C5: reusing the loaded Roblox class loader")
+        // The loader that ran JNI_OnLoad must be the loader that defines Roblox's
+        // Java classes; a second DexClassLoader produces duplicate classes and
+        // the native registrations point at the first copy.
+        val loader = load.loader ?: error("C3 did not create the combined Roblox class loader")
         val resources = RobloxResources.create(host, pkg)
-        val guestContext = RobloxContext(host, cl.loader, resources.resources, resources.appInfo)
+        val guestContext = RobloxContext(host, loader, resources.resources, resources.appInfo)
+        onStep("C5: presenting Roblox package identity")
+        presentPackageIdentity(resources.appInfo)
         onGate("C3", load.gate)
         onStep("C5: creating Roblox Application")
         val instr = instrumentation()
-        val app = instr.newApplication(cl.loader, "com.roblox.client.RobloxApplication", guestContext)
+        val appClass = listOf(
+            "com.roblox.client.RobloxApplication",
+            "com.roblox.client.startup.RobloxApplication",
+        ).firstNotNullOfOrNull { name -> runCatching { Class.forName(name, false, loader) }.getOrNull() }
+            ?.asSubclass(Application::class.java)
+            ?: Application::class.java
+        val app = instr.newApplication(loader, appClass.name, guestContext)
         application = app
+        guestContext.application = app
         app.onCreate()
         onStep("C5: instantiating ${pkg.gameActivity ?: "game activity"}")
         val activityName = pkg.gameActivity ?: pkg.launcherActivity ?: error("Roblox has no game activity")
@@ -75,7 +101,7 @@ class RobloxGuest(
                 putExtra("com.roblox.client.startup.PlaceId", placeId)
             }
         }
-        val activity = instr.newActivity(cl.loader, activityName, intent)
+        val activity = instr.newActivity(loader, activityName, intent)
         val token = host.window.attributes.token ?: Binder()
         attachActivity(activity, guestContext, instr, token, app, intent, info)
         target = activity
@@ -99,6 +125,48 @@ class RobloxGuest(
         wm.addView(decor, lp)
         onGate("C5", "window attached to ${activityName}")
         probeFrame(decor)
+    }
+
+    /**
+     * Roblox's Java layer reads ActivityThread.currentProcessName() and the
+     * bound ApplicationInfo. Present its own package to those reads; this does
+     * not modify the APK, signature, or integrity response.
+     */
+    private fun presentPackageIdentity(appInfo: android.content.pm.ApplicationInfo) {
+        runCatching {
+            val atClass = Class.forName("android.app.ActivityThread")
+            val at = atClass.getMethod("currentActivityThread").invoke(null)
+            val processField = atClass.getDeclaredField("sCurrentProcessName").apply { isAccessible = true }
+            savedProcessName = processField.get(null)
+            processField.set(null, RobloxPackage.PACKAGE)
+            val bindField = atClass.getDeclaredField("mBoundApplication").apply { isAccessible = true }
+            val bind = bindField.get(at) ?: return@runCatching
+            boundApplication = bind
+            val name = bind.javaClass.getDeclaredField("processName").apply { isAccessible = true }
+            savedBoundProcess = name.get(bind)
+            name.set(bind, RobloxPackage.PACKAGE)
+            val info = bind.javaClass.getDeclaredField("appInfo").apply { isAccessible = true }
+            savedBoundAppInfo = info.get(bind)
+            info.set(bind, appInfo)
+        }.onFailure { onStep("C5: package identity not changed (${it.message})") }
+    }
+
+    private fun restorePackageIdentity() {
+        runCatching {
+            val atClass = Class.forName("android.app.ActivityThread")
+            val at = atClass.getMethod("currentActivityThread").invoke(null)
+            val processField = atClass.getDeclaredField("sCurrentProcessName").apply { isAccessible = true }
+            processField.set(null, savedProcessName)
+            val bind = boundApplication ?: return@runCatching
+            val name = bind.javaClass.getDeclaredField("processName").apply { isAccessible = true }
+            name.set(bind, savedBoundProcess)
+            val info = bind.javaClass.getDeclaredField("appInfo").apply { isAccessible = true }
+            info.set(bind, savedBoundAppInfo)
+        }
+        savedProcessName = null
+        savedBoundProcess = null
+        savedBoundAppInfo = null
+        boundApplication = null
     }
 
     private fun instrumentation(): Instrumentation {
@@ -139,16 +207,6 @@ class RobloxGuest(
         intent: Intent,
         info: ActivityInfo,
     ) {
-        if (Build.VERSION.SDK_INT >= 28) {
-            HiddenApiBypass.addHiddenApiExemptions(
-                "Landroid/app/Activity;",
-                "Landroid/app/ActivityThread;",
-                "Landroid/app/Instrumentation;",
-                "Landroid/app/Application;",
-                "Landroid/content/res/Resources;",
-                "Landroid/content/res/AssetManager;",
-            )
-        }
         val atClass = Class.forName("android.app.ActivityThread")
         val at = atClass.getMethod("currentActivityThread").invoke(null)
         val method = Activity::class.java.declaredMethods
@@ -260,6 +318,7 @@ class RobloxGuest(
             }
         }
         runCatching { application?.onTerminate() }
+        restorePackageIdentity()
         target = null
         targetDecor = null
         application = null

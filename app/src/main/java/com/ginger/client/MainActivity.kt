@@ -11,6 +11,7 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
 import com.ginger.client.ui.shell.AppState
 import com.ginger.client.ui.shell.GingerApp
+import com.ginger.client.ui.shell.applyImmersive
 
 class MainActivity : ComponentActivity() {
     private lateinit var state: AppState
@@ -26,6 +27,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         state = AppState(this)
+        applyImmersive(state.settings.fullscreen)
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
@@ -38,7 +40,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        applyImmersive(state.settings.fullscreen)
         state.setFrameReporting(true)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) applyImmersive(state.settings.fullscreen)
     }
 
     override fun onPause() {

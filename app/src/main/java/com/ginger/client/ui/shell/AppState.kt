@@ -30,6 +30,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 enum class Tab(val label: String) {
     Launch("Launch"),
@@ -228,6 +231,16 @@ class AppState(context: Context) {
     var launchProgress by mutableFloatStateOf(0f)
     var launchStep by mutableStateOf("")
     var lastError by mutableStateOf<String?>(null)
+    val launchLog = mutableStateListOf<LaunchLogLine>()
+    private var lastLogText: String? = null
+
+    fun appendLaunchLog(text: String, pct: Float, error: Boolean = false) {
+        if (text == lastLogText && !error) return
+        lastLogText = text
+        val at = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+        launchLog += LaunchLogLine(at, text, pct.coerceIn(0f, 1f), error)
+        if (launchLog.size > 200) launchLog.removeAt(0)
+    }
 
     var modules by mutableStateOf<List<LuauModule>>(emptyList())
         private set
@@ -297,6 +310,9 @@ class AppState(context: Context) {
         launchProgress = 0f
         launchStep = "Preparing"
         lastError = null
+        launchLog.clear()
+        lastLogText = null
+        appendLaunchLog("Preparing launch", 0f)
         val s = settingsRepo.settings.value
         val options = LaunchOptions(
             profileId = s.profileId,
@@ -316,13 +332,16 @@ class AppState(context: Context) {
                     is LaunchEvent.Progress -> {
                         launchStep = event.step
                         launchProgress = event.pct
+                        appendLaunchLog(event.step, event.pct)
                     }
                     is LaunchEvent.Failed -> {
                         lastError = event.reason
                         launchState = LaunchState.Failed
+                        appendLaunchLog(event.reason, launchProgress, error = true)
                     }
                     LaunchEvent.Launched -> {
                         launchState = LaunchState.Launched
+                        appendLaunchLog("Roblox launched", 1f)
                         if (host.isActive) go(Tab.Game)
                         selectedPlace?.let { id ->
                             experiences = experiences.map { if (it.placeId == id) it.copy(lastPlayed = System.currentTimeMillis()) else it }
@@ -396,6 +415,8 @@ class AppState(context: Context) {
         launchState = LaunchState.Idle
         launchProgress = 0f
         launchStep = ""
+        launchLog.clear()
+        lastLogText = null
     }
 
     fun setFrameReporting(enabled: Boolean) {
@@ -411,3 +432,11 @@ class AppState(context: Context) {
         host.shutdown()
     }
 }
+
+
+data class LaunchLogLine(
+    val at: String,
+    val text: String,
+    val pct: Float,
+    val error: Boolean = false,
+)

@@ -28,11 +28,18 @@ data class NativeLoadReport(
  * dependencies globally, then System.load the main library so its JNI_OnLoad runs.
  */
 object RobloxNativeLoader {
-    fun load(context: Context, pkg: RobloxPackage): NativeLoadReport {
+    @Volatile private var cached: NativeLoadReport? = null
+
+    fun load(context: Context, pkg: RobloxPackage, onProgress: (String) -> Unit = {}): NativeLoadReport {
+        cached?.takeIf { it.abi == pkg.abi && it.libDir?.path?.contains("/${pkg.versionCode}/") == true }?.let {
+            onProgress("Reusing cached ${pkg.abi} libraries")
+            return it
+        }
         val errors = mutableListOf<String>()
         if (!NativeBridge.available) {
             return NativeLoadReport(pkg.abi, null, emptyList(), emptyList(), false, listOf("libginger.so is not loaded"))
         }
+        onProgress("Extracting ${pkg.abi} libraries")
         val dir = extract(context, pkg, errors)
         val libs = dir?.listFiles { f -> f.isFile && f.name.endsWith(".so") }?.sortedBy { it.name }.orEmpty()
         val main = libs.firstOrNull { it.name == "libroblox.so" }
@@ -42,27 +49,30 @@ object RobloxNativeLoader {
         }
         val mapped = mutableListOf<String>()
         libs.filter { it != main }.sortedBy { order(it.name) }.forEach { lib ->
+            onProgress("Mapping ${lib.name}")
             val err = runCatching { NativeBridge.nativeDlopenGlobal(lib.absolutePath) }.getOrElse { it.message ?: "dlopen failed" }
             if (err == null) mapped += lib.name else errors += "${lib.name}: $err"
         }
-        var loader: ClassLoader? = null
+        onProgress("Creating Roblox class loader")
         val combined = runCatching { RobloxClassLoader.create(context, pkg, dir) }.getOrElse {
             errors += "combined class loader: ${it.message}"; null
         }
-        loader = combined?.loader
+        val loader = combined?.loader
         var mainLoaded = false
         if (combined != null) {
+            onProgress("Loading libroblox.so")
             runCatching { RobloxClassLoader.load(combined.loader, combined.bridge, main.absolutePath) }
                 .onSuccess { mainLoaded = true }
-                .onFailure { errors += "RobloxLoaderBridge.load: ${it.message}" }
+                .onFailure {
+                    if (it.message?.contains("already loaded", ignoreCase = true) == true) mainLoaded = true
+                    else errors += "RobloxLoaderBridge.load: ${it.message}"
+                }
         }
         if (!mainLoaded) {
-            // Old path: enough for the C3 gate on devices that reject the combined loader.
-            runCatching { System.load(main.absolutePath) }
-                .onSuccess { mainLoaded = true }
-                .onFailure { errors += "System.load(libroblox.so): ${it.message}" }
+            errors += "The combined Roblox class loader is required; System.load would bind JNI to Ginger's dex."
         }
         return NativeLoadReport(pkg.abi, dir, libs.map { it.name }, mapped, mainLoaded, errors, loader)
+            .also { if (mainLoaded) cached = it }
     }
 
     private fun order(name: String): Int = when (name) {

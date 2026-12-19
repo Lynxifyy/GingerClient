@@ -6,6 +6,7 @@ import android.content.SharedPreferences
 import android.content.pm.ApplicationInfo
 import android.content.res.AssetManager
 import android.content.res.Resources
+import java.io.File
 
 /**
  * A Context that presents Roblox's package, resources and class loader while
@@ -17,6 +18,10 @@ class RobloxContext(
     private val robloxResources: Resources,
     private val robloxInfo: ApplicationInfo,
 ) : ContextWrapper(base) {
+    @Volatile var application: Context? = null
+
+    private val dataRoot: File by lazy { File(base.filesDir, "roblox_guest").apply { mkdirs() } }
+
     override fun getClassLoader(): ClassLoader = loader
     override fun getResources(): Resources = robloxResources
     override fun getAssets(): AssetManager = robloxResources.assets
@@ -25,8 +30,13 @@ class RobloxContext(
     override fun getApplicationInfo(): ApplicationInfo = robloxInfo
     override fun getPackageResourcePath(): String = robloxInfo.sourceDir
     override fun getPackageCodePath(): String = robloxInfo.sourceDir
-
-    override fun getApplicationContext(): Context = this
+    override fun getApplicationContext(): Context = application ?: this
+    override fun getFilesDir(): File = File(dataRoot, "files").apply { mkdirs() }
+    override fun getCacheDir(): File = File(dataRoot, "cache").apply { mkdirs() }
+    override fun getNoBackupFilesDir(): File = File(dataRoot, "no_backup").apply { mkdirs() }
+    override fun getDir(name: String, mode: Int): File = File(dataRoot, "app_$name").apply { mkdirs() }
+    override fun getExternalFilesDir(type: String?): File = File(dataRoot, "external").apply { mkdirs() }
+    override fun getExternalCacheDir(): File = File(dataRoot, "external_cache").apply { mkdirs() }
 
     override fun getSharedPreferences(name: String, mode: Int): SharedPreferences =
         super.getSharedPreferences("roblox_$name", mode)

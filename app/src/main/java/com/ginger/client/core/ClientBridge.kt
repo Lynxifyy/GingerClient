@@ -90,6 +90,18 @@ class RealClientBridge(
             onEvent(LaunchEvent.Failed("Roblox is not installed on this device."))
             return false
         }
+        if (options.launchMode == "inproc") {
+            // The in-process host needs libginger's dlopen bridge, not the Luau engine.
+            // Starting the engine first made a host failure look like an engine failure.
+            onEvent(LaunchEvent.Progress("Starting in-process Roblox host", 0.10f))
+            val started = com.ginger.client.host.inproc.RobloxGuestActivity.start(context, options.placeId)
+            if (!started) {
+                onEvent(LaunchEvent.Failed("Could not start the in-process host activity."))
+                return false
+            }
+            onEvent(LaunchEvent.Launched)
+            return true
+        }
         onEvent(LaunchEvent.Progress("Starting engine", 0.05f))
         if (!prepare { step, pct -> onEvent(LaunchEvent.Progress(step, pct)) }) {
             onEvent(LaunchEvent.Failed("Native engine failed to start."))
@@ -104,16 +116,6 @@ class RealClientBridge(
             }
         }
 
-        if (options.launchMode == "inproc") {
-            onEvent(LaunchEvent.Progress("Starting in-process Roblox host", 0.90f))
-            val started = com.ginger.client.host.inproc.RobloxGuestActivity.start(context, options.placeId)
-            if (!started) {
-                onEvent(LaunchEvent.Failed("Could not start the in-process host activity."))
-                return false
-            }
-            onEvent(LaunchEvent.Launched)
-            return true
-        }
         onEvent(LaunchEvent.Progress("Handing off to Roblox", 0.95f))
         runCatching {
             context.startForegroundService(Intent(context, LaunchService::class.java))
