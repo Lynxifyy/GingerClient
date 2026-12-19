@@ -91,12 +91,26 @@ object RobloxNativeLoader {
             return NativeLoadReport(prepared.abi, prepared.libDir, prepared.libs.map { it.name }, emptyList(), false, errors)
         }
         val mapped = mutableListOf<String>()
-        prepared.libs.filter { it != main }.sortedBy { order(it.name) }.forEach { lib ->
-            onProgress("Mapping ${lib.name}")
-            val err = runCatching { NativeBridge.nativeDlopenGlobal(lib.absolutePath) }.getOrElse { it.message ?: "dlopen failed" }
-            if (err == null) { mapped += lib.name; Log.i("GingerRoblox", "mapped ${lib.name}") }
-            else { errors += "${lib.name}: $err"; Log.e("GingerRoblox", "map failed ${lib.name}: $err") }
+        val pending = prepared.libs.filter { it != main }.sortedBy { order(it.name) }.toMutableList()
+        var moved = true
+        while (pending.isNotEmpty() && moved) {
+            moved = false
+            val it = pending.iterator()
+            while (it.hasNext()) {
+                val lib = it.next()
+                onProgress("Mapping ${lib.name}")
+                val err = runCatching { NativeBridge.nativeDlopenGlobal(lib.absolutePath) }.getOrElse { it.message ?: "dlopen failed" }
+                if (err == null) {
+                    mapped += lib.name
+                    Log.i("GingerRoblox", "mapped ${lib.name}")
+                    it.remove()
+                    moved = true
+                } else {
+                    Log.w("GingerRoblox", "deferred ${lib.name}: $err")
+                }
+            }
         }
+        pending.forEach { errors += "${it.name}: unresolved dependency or load failure" }
         prepared.custom.forEach { lib ->
             onProgress("Mapping custom ${lib.name}")
             val err = runCatching { NativeBridge.nativeDlopenGlobal(lib.absolutePath) }.getOrElse { it.message ?: "dlopen failed" }

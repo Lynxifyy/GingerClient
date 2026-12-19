@@ -258,11 +258,11 @@ class RobloxGuestActivity : Activity() {
         Log.e("GingerRoblox", "launch failed: $reason")
         stage("FAILED: $reason")
         main.post {
-            title.text = "Launch failed"
-            status.text = reason
-            detail.text = "Copy this log before closing"
-            logPanel.visibility = View.VISIBLE
-            actions.visibility = View.VISIBLE
+            if (::title.isInitialized) title.text = "Launch failed"
+            if (::status.isInitialized) status.text = reason
+            if (::detail.isInitialized) detail.text = "Copy this log before closing"
+            if (::logPanel.isInitialized) logPanel.visibility = View.VISIBLE
+            if (::actions.isInitialized) actions.visibility = View.VISIBLE
             log("ERROR: $reason", pct, true)
             Toast.makeText(this, reason, Toast.LENGTH_LONG).show()
         }

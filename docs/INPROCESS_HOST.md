@@ -46,6 +46,11 @@ loader. Loading `libroblox.so` from a Ginger class would make JNI `FindClass`
 look only at Ginger's dex. `RobloxLoaderBridge` is a tiny Java class loaded by
 the combined loader, so Roblox's JNI sees Roblox's classes.
 
+Ginger's own `libginger_preloader.so`, `libginger_studio.so`, and any `.so`
+placed in `filesDir/roblox_guest/mods` are mapped globally after Roblox's
+helpers and before `GameActivity`. They are Ginger-side native modules; they do
+not patch Roblox's code.
+
 Roblox's dex comes first and `kotlin.*`/`kotlinx.*` are child-first. Roblox
 ships its own Kotlin runtime; parent-first resolved `kotlin.text.StringsKt` to
 Ginger's newer stdlib and failed inside `RobloxApplication.onCreate` with
