@@ -85,6 +85,6 @@ project, not a switch.
 - Claim an FPS number inside Roblox that the host cannot measure.
 
 To inspect a real package before running the probe, use
-`scripts/inspect-roblox-apk.sh`. The working embedded mode remains `VirtualDisplay` + `MediaProjection`, and the
+`scripts/roblox_apk.py`. The working embedded mode remains `VirtualDisplay` + `MediaProjection`, and the
 external mode remains `roblox://placeId=…`. The in-process probe is a real,
 inspectable step toward replacing them, not a fake launch.

@@ -66,8 +66,8 @@ its types across the boundary: the seam is a small C ABI in
   `DexClassLoader` probe of the real launcher classes. It is a probe, not a
   frame: C5/C6 are documented and not claimed. See
   [docs/INPROCESS_HOST.md](docs/INPROCESS_HOST.md) and
-  [docs/ROBLOX-APK-INVENTORY.md](docs/ROBLOX-APK-INVENTORY.md). Inspect a
-  package with `scripts/inspect-roblox-apk.sh <apk|xapk> [outdir]`.
+  [docs/ROBLOX_APK_ANALYSIS.md](docs/ROBLOX_APK_ANALYSIS.md). Inspect a
+  package with `python3 scripts/roblox_apk.py <apk|xapk> --json out.json --md out.md`.
 - **ImGui mod menu** — a flat dark menu (Player / Visuals / World / Config) with a
   real dual-Kawase backdrop blur, vendored Dear ImGui, built as `libginger_menu.so`. It is
   intended to be called from the injected render hook (see
