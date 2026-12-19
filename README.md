@@ -261,7 +261,7 @@ scripts/                     build and test helpers
 
 ```bash
 # Rust
-cargo test                       # 30 passed
+cargo test                       # 39 passed
 
 # C++ (host)
 cmake --build native/ginger_core/build -j4
@@ -271,7 +271,7 @@ ctest --test-dir native/ginger_core/build --output-on-failure
 # Android
 ./gradlew :app:assembleDebug
 # BUILD SUCCESSFUL; APK contains libginger.so, libginger_preloader.so,
-# libginger_menu.so for arm64-v8a and armeabi-v7a.
+# libginger_menu.so, and libginger_studio.so for arm64-v8a and armeabi-v7a.
 ```
 
 The debug APK has been built and its JNI exports verified with `llvm-nm`.
