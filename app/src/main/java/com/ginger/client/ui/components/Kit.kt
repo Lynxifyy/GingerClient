@@ -188,7 +188,8 @@ fun Watermark(modifier: Modifier = Modifier, size: Dp = 64.dp) = Icon(GI.Logo, n
 /** The real launcher icon, clipped round. Used in the top bar and the About window. */
 @Composable
 fun GingerMark(size: Dp = 24.dp, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
-    val painter: Painter = painterResource(com.ginger.client.R.mipmap.ic_launcher_round)
+    // A bitmap, not the adaptive-icon XML: Compose cannot decode AdaptiveIconDrawable.
+    val painter: Painter = painterResource(com.ginger.client.R.drawable.ginger_mark)
     androidx.compose.foundation.Image(
         painter, "GingerClient",
         modifier.size(size).clip(CircleShape)
