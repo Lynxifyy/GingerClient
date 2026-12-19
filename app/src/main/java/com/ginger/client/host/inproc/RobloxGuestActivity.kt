@@ -306,13 +306,14 @@ class RobloxGuestActivity : Activity() {
      */
     private fun startFallbackCountdown() {
         if (!intent.getBooleanExtra(EXTRA_AUTO_FALLBACK, true) || fallbackCancelled || isFinishing) return
+        if (!::stayButton.isInitialized) return
         fallbackLeft = FALLBACK_SECONDS
         stayButton.visibility = View.VISIBLE
         val tick = object : Runnable {
             override fun run() {
                 if (fallbackCancelled || isFinishing) return
                 if (fallbackLeft <= 0) { openRobloxNormally(); return }
-                detail.text = "Opening Roblox normally in ${fallbackLeft}s · tap Stay to read the log"
+                if (::detail.isInitialized) detail.text = "Opening Roblox normally in ${fallbackLeft}s · tap Stay to read the log"
                 fallbackLeft--
                 main.postDelayed(this, 1000)
             }
