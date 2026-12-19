@@ -1,0 +1,105 @@
+package com.ginger.client.ui.screens
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import com.ginger.client.data.LuauModule
+import com.ginger.client.ui.components.*
+import com.ginger.client.ui.shell.*
+import com.ginger.client.ui.theme.*
+
+@Composable
+fun LuauScreen(state: AppState) {
+    var tab by remember { mutableIntStateOf(0) }
+    var query by remember { mutableStateOf("") }
+    var filter by remember { mutableStateOf("All") }
+    var selected by remember { mutableStateOf(state.modules.firstOrNull()?.id) }
+    val cats = remember(state.modules) { listOf("All", "Enabled") + state.modules.map { it.category }.distinct() }
+    val shown = state.modules.filter { m ->
+        (filter == "All" || (filter == "Enabled" && m.id in state.enabledIds) || m.category == filter) &&
+            (query.isBlank() || m.name.contains(query, true) || m.description.contains(query, true))
+    }
+    val current = state.modules.firstOrNull { it.id == selected }
+    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Panel(Modifier.weight(1f).fillMaxHeight()) {
+            Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GField(query, { query = it }, Modifier.weight(1f), "Search modules", GI.Search)
+                    GButton("New module", {
+                        val m = newModule()
+                        state.saveModule(m); selected = m.id; tab = 0
+                    }, Modifier.height(38.dp), GI.Plus, BtnKind.Primary)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { cats.forEach { GChip(it, filter == it) { filter = it } } }
+                LazyVerticalGrid(GridCells.Adaptive(160.dp), Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(shown, key = { it.id }) { m ->
+                        Column(Modifier.animateItem(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            GCard(Modifier.fillMaxWidth().aspectRatio(1.25f), selected = selected == m.id, onClick = { selected = m.id; tab = 0 }) {
+                                Text(m.source, style = GType.Mono.copy(fontSize = 9.sp, lineHeight = 13.sp, color = GColor.Low), maxLines = 8, modifier = Modifier.padding(12.dp))
+                                if (m.id in state.enabledIds) Box(Modifier.align(Alignment.TopEnd).padding(8.dp)) { Tag("On") }
+                            }
+                            Spacer(Modifier.height(2.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(m.name, style = GType.Title.copy(fontSize = 13.sp), maxLines = 1, modifier = Modifier.weight(1f))
+                                GToggle(m.id in state.enabledIds, { state.toggleModule(m.id, it) })
+                            }
+                            Text("${m.author} · v${m.version}${if (m.builtIn) "" else " · yours"}", style = GType.Mid, maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+        SidePanel(340.dp) {
+            SegTabs(listOf("Editor", "Details"), tab, { tab = it }, Modifier.fillMaxWidth())
+            if (current == null) Box(Modifier.weight(1f).fillMaxWidth()) { Watermark(Modifier.align(Alignment.Center), 56.dp) }
+            else if (tab == 0) ModuleEditor(state, current, Modifier.weight(1f)) { selected = null }
+            else Details(state, current)
+        }
+    }
+}
+
+private fun newModule() = LuauModule(
+    id = "user_${System.currentTimeMillis()}", name = "My module", description = "A custom GingerClient module", author = "You",
+    category = "Custom", version = "1.0.0", builtIn = false, source = "ginger.log(1, 'hello')\n",
+)
+
+/** Edit, run and save one module. Built-ins are read-only; "Duplicate" makes an editable copy. */
+@Composable
+fun ColumnScope.ModuleEditor(state: AppState, module: LuauModule, modifier: Modifier = Modifier, onDeleted: () -> Unit = {}) {
+    var src by remember(module.id, module.source) { mutableStateOf(module.source) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("${module.name}.luau", style = GType.Title, modifier = Modifier.weight(1f), maxLines = 1)
+        if (module.builtIn) Tag("Built in", false)
+    }
+    LuauEditor(src, { src = it }, modifier.fillMaxWidth(), readOnly = module.builtIn)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        GButton("Run", { state.runSnippet(src) }, icon = GI.Play, kind = BtnKind.Primary)
+        if (module.builtIn) {
+            GButton("Duplicate", { state.saveModule(module.copy(id = "user_${System.currentTimeMillis()}", name = "${module.name} copy", builtIn = false, author = "You", source = src)) }, icon = GI.Copy)
+        } else {
+            GButton("Save", { state.saveModule(module.copy(source = src)) }, icon = GI.Check)
+            IconBtn(GI.Trash, "Delete", { state.deleteModule(module.id); onDeleted() }, size = 36.dp)
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.Details(state: AppState, m: LuauModule) {
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Thumb(m.name, Modifier.size(48.dp), 16)
+        Column { Text(m.name, style = GType.Title); Text(m.author, style = GType.Mid) }
+    }
+    Text(m.description.ifBlank { "No description." }, style = GType.Mid)
+    Column {
+        InfoRow("Version", m.version)
+        InfoRow("Category", m.category)
+        InfoRow("Size", "${m.source.length} bytes")
+        SettingRow("Status", last = true) { Tag(if (m.id in state.enabledIds) "Enabled" else "Disabled", m.id in state.enabledIds) }
+    }
+}

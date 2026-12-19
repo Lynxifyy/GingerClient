@@ -3,6 +3,8 @@ package com.ginger.client.ui.shell
 import android.content.Context
 import android.view.Choreographer
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -11,7 +13,10 @@ import com.ginger.client.core.Engine
 import com.ginger.client.core.LaunchEvent
 import com.ginger.client.core.LaunchOptions
 import com.ginger.client.core.RealClientBridge
+import com.ginger.client.data.Experience
+import com.ginger.client.data.ExperienceStore
 import com.ginger.client.data.LuauModule
+import com.ginger.client.data.RobloxApi
 import com.ginger.client.data.ModuleStore
 import com.ginger.client.data.Settings
 import com.ginger.client.data.SettingsRepository
@@ -22,10 +27,12 @@ import kotlinx.coroutines.launch
 
 enum class Tab(val label: String) {
     Launch("Launch"),
-    Performance("Performance"),
-    Mods("Luau"),
+    Mods("Luau mods"),
     Studio("Studio"),
+    Account("Account"),
     Settings("Settings"),
+    /** Full-bleed embedded Roblox. Not in the rail; opened by a successful embedded launch. */
+    Game("Game"),
 }
 
 sealed interface LaunchState {
@@ -38,8 +45,10 @@ sealed interface LaunchState {
 class AppState(context: Context) {
     val settingsRepo = SettingsRepository(context)
     val moduleStore = ModuleStore(context)
+    val experienceStore = ExperienceStore(context)
     val engine = Engine()
-    val bridge: ClientBridge = RealClientBridge(context, engine, settingsRepo, moduleStore)
+    val host = com.ginger.client.host.RobloxHost(context)
+    val bridge: ClientBridge = RealClientBridge(context, engine, settingsRepo, moduleStore, host)
     val appContext: Context = context.applicationContext
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -56,7 +65,54 @@ class AppState(context: Context) {
         }
     }
 
-    var tab by mutableStateOf(Tab.Launch)
+    // Navigation with real back/forward history.
+    private val history = mutableStateListOf(Tab.Launch)
+    private var pos by mutableIntStateOf(0)
+    val tab: Tab get() = history[pos]
+    val canBack: Boolean get() = pos > 0
+    val canForward: Boolean get() = pos < history.lastIndex
+    fun go(t: Tab) {
+        if (t == tab) return
+        while (history.size > pos + 1) history.removeAt(history.lastIndex)
+        history.add(t); pos++
+    }
+    fun back() { if (canBack) pos-- }
+    fun forward() { if (canForward) pos++ }
+    var infoOpen by mutableStateOf(false)
+
+    // Experience library for the Launch grid.
+    var experiences by mutableStateOf(experienceStore.all())
+        private set
+    var selectedPlace by mutableStateOf<Long?>(experiences.firstOrNull()?.placeId)
+    var experienceQuery by mutableStateOf("")
+    var addExperienceError by mutableStateOf<String?>(null)
+
+    fun addExperience(input: String) {
+        val id = ExperienceStore.parsePlaceId(input)
+        if (id == null) { addExperienceError = "Paste a place id or a roblox.com/games link."; return }
+        addExperienceError = null
+        if (experiences.any { it.placeId == id }) { selectedPlace = id; return }
+        experiences = listOf(Experience(id, "Place $id")) + experiences
+        selectedPlace = id
+        experienceStore.save(experiences)
+        scope.launch {
+            RobloxApi.lookup(id)?.let { found ->
+                experiences = experiences.map { if (it.placeId == id) found.copy(lastPlayed = it.lastPlayed) else it }
+                experienceStore.save(experiences)
+            }
+        }
+    }
+
+    fun removeExperience(placeId: Long) {
+        experiences = experiences.filter { it.placeId != placeId }
+        if (selectedPlace == placeId) selectedPlace = experiences.firstOrNull()?.placeId
+        experienceStore.save(experiences)
+    }
+
+    // Studio editor buffer, shared by the Studio tab and the Luau side panel.
+    var studioTarget by mutableStateOf<LuauModule?>(null)
+    var studioDraft by mutableStateOf("ginger.log(1, 'hello from studio')\nprint(ginger.stats())")
+    var studioOutputTab by mutableIntStateOf(0)
     var launchState by mutableStateOf<LaunchState>(LaunchState.Idle)
     var launchProgress by mutableFloatStateOf(0f)
     var launchStep by mutableStateOf("")
@@ -140,6 +196,8 @@ class AppState(context: Context) {
             quality = s.quality,
             fpsCap = s.effectiveCap,
             resolutionScale = s.resolutionScale,
+            placeId = selectedPlace,
+            launchMode = s.launchMode,
         )
         scope.launch {
             val ok = bridge.launch(options) { event ->
@@ -152,11 +210,39 @@ class AppState(context: Context) {
                         lastError = event.reason
                         launchState = LaunchState.Failed
                     }
-                    LaunchEvent.Launched -> launchState = LaunchState.Launched
+                    LaunchEvent.Launched -> {
+                        launchState = LaunchState.Launched
+                        if (host.isActive) go(Tab.Game)
+                        selectedPlace?.let { id ->
+                            experiences = experiences.map { if (it.placeId == id) it.copy(lastPlayed = System.currentTimeMillis()) else it }
+                            experienceStore.save(experiences)
+                        }
+                    }
                 }
             }
             if (!ok && launchState is LaunchState.Running) launchState = LaunchState.Failed
         }
+    }
+
+    fun addProfile(name: String) {
+        val n = name.trim().replace(",", "").take(24)
+        if (n.isEmpty() || n in settings.profileList) return
+        updateSettings { it.copy(profiles = (it.profileList + n).joinToString(","), profileId = n) }
+    }
+
+    fun removeProfile(name: String) {
+        if (settings.profileList.size <= 1) return
+        updateSettings { st ->
+            val left = st.profileList - name
+            st.copy(profiles = left.joinToString(","), profileId = if (st.profileId == name) left.first() else st.profileId)
+        }
+    }
+
+    /** Stop the embedded Roblox session (or just clear state for an external launch). */
+    fun stopGame() {
+        host.stop()
+        resetLaunch()
+        if (tab == Tab.Game) go(Tab.Launch)
     }
 
     fun resetLaunch() {
@@ -175,5 +261,6 @@ class AppState(context: Context) {
     fun shutdown() {
         setFrameReporting(false)
         bridge.stop()
+        host.shutdown()
     }
 }

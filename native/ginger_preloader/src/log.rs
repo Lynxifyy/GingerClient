@@ -29,7 +29,11 @@ pub struct LogRing {
 
 impl LogRing {
     pub fn new(cap: usize) -> Self {
-        Self { cap: cap.max(1), lines: VecDeque::with_capacity(cap.min(4096)), dropped: 0 }
+        Self {
+            cap: cap.max(1),
+            lines: VecDeque::with_capacity(cap.min(4096)),
+            dropped: 0,
+        }
     }
 
     pub fn push(&mut self, level: Level, msg: &str) {
@@ -37,7 +41,8 @@ impl LogRing {
             self.lines.pop_front();
             self.dropped += 1;
         }
-        self.lines.push_back(format!("[{}] {}", level.as_str(), msg));
+        self.lines
+            .push_back(format!("[{}] {}", level.as_str(), msg));
     }
 
     pub fn tail(&self, n: usize) -> Vec<&str> {
@@ -55,6 +60,10 @@ impl LogRing {
 
     pub fn len(&self) -> usize {
         self.lines.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.lines.is_empty()
     }
 }
 

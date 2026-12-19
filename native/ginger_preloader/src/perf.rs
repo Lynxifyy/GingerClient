@@ -30,7 +30,14 @@ pub struct GovernorConfig {
 
 impl Default for GovernorConfig {
     fn default() -> Self {
-        Self { target_fps: 60, min_scale: 0.5, max_scale: 1.0, window: 90, raise_margin: 0.80, drop_margin: 1.05 }
+        Self {
+            target_fps: 60,
+            min_scale: 0.5,
+            max_scale: 1.0,
+            window: 90,
+            raise_margin: 0.80,
+            drop_margin: 1.05,
+        }
     }
 }
 
@@ -45,12 +52,20 @@ pub struct Governor {
     /// Consecutive good/bad frames, used for hysteresis.
     good: u32,
     bad: u32,
+    /// Reused percentile scratch, so `step()` does not allocate per frame.
+    scratch: Vec<f32>,
+    /// p95 computed by the last `step()`; read lock-free by stats.
+    p95_cached: f32,
 }
 
 impl Governor {
     pub fn new(cfg: GovernorConfig) -> Self {
         let scale = cfg.max_scale.clamp(cfg.min_scale, 1.0);
-        let out = GovernorOutput { resolution_scale: scale, fps_cap: cfg.target_fps, quality_tier: 3 };
+        let out = GovernorOutput {
+            resolution_scale: scale,
+            fps_cap: cfg.target_fps,
+            quality_tier: 3,
+        };
         Self {
             samples: VecDeque::with_capacity(cfg.window.max(8)),
             ewma: 16.0,
@@ -60,6 +75,8 @@ impl Governor {
             last: out,
             good: 0,
             bad: 0,
+            scratch: Vec::with_capacity(cfg.window.max(8)),
+            p95_cached: 0.0,
             cfg,
         }
     }
@@ -97,7 +114,11 @@ impl Governor {
             self.samples.pop_front();
         }
         self.samples.push_back(frame_ms);
-        self.ewma = if self.ewma <= 0.0 { frame_ms } else { self.ewma * 0.9 + frame_ms * 0.1 };
+        self.ewma = if self.ewma <= 0.0 {
+            frame_ms
+        } else {
+            self.ewma * 0.9 + frame_ms * 0.1
+        };
         self.thermal = thermal.clamp(0, 6);
     }
 
@@ -106,14 +127,33 @@ impl Governor {
         self.thermal = thermal.clamp(0, 6);
     }
 
-    pub fn p95(&self) -> f32 {
+    /// 95th-percentile frame time. O(n) selection, no per-call allocation.
+    pub fn p95(&mut self) -> f32 {
+        self.percentile(0.95)
+    }
+
+    /// 99th-percentile frame time, for the worst-case stutter budget.
+    pub fn p99(&mut self) -> f32 {
+        self.percentile(0.99)
+    }
+
+    /// p95 from the most recent `step()`, without touching the sample window.
+    pub fn p95_cached(&self) -> f32 {
+        self.p95_cached
+    }
+
+    fn percentile(&mut self, q: f32) -> f32 {
         if self.samples.is_empty() {
             return 0.0;
         }
-        let mut v: Vec<f32> = self.samples.iter().copied().collect();
-        v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-        let idx = ((v.len() as f32 - 1.0) * 0.95).round() as usize;
-        v[idx.min(v.len() - 1)]
+        self.scratch.clear();
+        self.scratch.extend(self.samples.iter().copied());
+        let idx = (((self.scratch.len() - 1) as f32) * q).round() as usize;
+        let idx = idx.min(self.scratch.len() - 1);
+        let (_, nth, _) = self.scratch.select_nth_unstable_by(idx, |a, b| {
+            a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)
+        });
+        *nth
     }
 
     pub fn ewma(&self) -> f32 {
@@ -124,6 +164,7 @@ impl Governor {
     pub fn step(&mut self) -> GovernorOutput {
         let target_ms = 1000.0 / self.cfg.target_fps as f32;
         let p95 = self.p95();
+        self.p95_cached = p95;
 
         if p95 > 0.0 {
             if p95 > target_ms * self.cfg.drop_margin {
@@ -203,7 +244,13 @@ mod tests {
     use super::*;
 
     fn cfg() -> GovernorConfig {
-        GovernorConfig { target_fps: 120, min_scale: 0.5, max_scale: 1.0, window: 30, ..Default::default() }
+        GovernorConfig {
+            target_fps: 120,
+            min_scale: 0.5,
+            max_scale: 1.0,
+            window: 30,
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -226,7 +273,11 @@ mod tests {
 
     #[test]
     fn raises_scale_with_headroom() {
-        let mut g = Governor::new(GovernorConfig { max_scale: 1.0, window: 30, ..cfg() });
+        let mut g = Governor::new(GovernorConfig {
+            max_scale: 1.0,
+            window: 30,
+            ..cfg()
+        });
         for _ in 0..60 {
             g.report_frame(20.0, 0);
             g.step();
@@ -238,7 +289,12 @@ mod tests {
             g.report_frame(2.0, 0);
             g.step();
         }
-        assert!(g.scale() > dropped, "scale should recover: {} -> {}", dropped, g.scale());
+        assert!(
+            g.scale() > dropped,
+            "scale should recover: {} -> {}",
+            dropped,
+            g.scale()
+        );
     }
 
     #[test]
@@ -257,13 +313,20 @@ mod tests {
             g.report_frame(5.0, 3); // severe thermal, but fast frames
             g.step();
         }
-        assert!(g.output().resolution_scale <= 0.71, "thermal cap not applied: {}", g.output().resolution_scale);
+        assert!(
+            g.output().resolution_scale <= 0.71,
+            "thermal cap not applied: {}",
+            g.output().resolution_scale
+        );
         assert!(g.output().quality_tier <= 2);
     }
 
     #[test]
     fn p95_is_robust_to_outliers() {
-        let mut g = Governor::new(GovernorConfig { window: 100, ..cfg() });
+        let mut g = Governor::new(GovernorConfig {
+            window: 100,
+            ..cfg()
+        });
         for i in 0..100 {
             g.report_frame(if i == 99 { 1000.0 } else { 8.0 }, 0);
         }

@@ -79,10 +79,38 @@ pub struct Profile {
 
 pub fn builtin_profiles() -> Vec<Profile> {
     vec![
-        Profile { id: "balanced".into(), name: "Balanced".into(), target_fps: 60, render_scale: 1.0, quality_tier: 3, shaders: true },
-        Profile { id: "max".into(), name: "Max performance".into(), target_fps: 120, render_scale: 0.7, quality_tier: 1, shaders: false },
-        Profile { id: "battery".into(), name: "Battery saver".into(), target_fps: 30, render_scale: 0.6, quality_tier: 1, shaders: false },
-        Profile { id: "cinematic".into(), name: "Cinematic".into(), target_fps: 60, render_scale: 1.0, quality_tier: 3, shaders: true },
+        Profile {
+            id: "balanced".into(),
+            name: "Balanced".into(),
+            target_fps: 60,
+            render_scale: 1.0,
+            quality_tier: 3,
+            shaders: true,
+        },
+        Profile {
+            id: "max".into(),
+            name: "Max performance".into(),
+            target_fps: 120,
+            render_scale: 0.7,
+            quality_tier: 1,
+            shaders: false,
+        },
+        Profile {
+            id: "battery".into(),
+            name: "Battery saver".into(),
+            target_fps: 30,
+            render_scale: 0.6,
+            quality_tier: 1,
+            shaders: false,
+        },
+        Profile {
+            id: "cinematic".into(),
+            name: "Cinematic".into(),
+            target_fps: 60,
+            render_scale: 1.0,
+            quality_tier: 3,
+            shaders: true,
+        },
     ]
 }
 
@@ -92,7 +120,15 @@ mod tests {
 
     #[test]
     fn clamp_keeps_ranges_sane() {
-        let mut s = Settings { target_fps: 999, render_scale: 4.0, min_scale: 0.9, max_scale: 0.2, quality_tier: 9, budget_ms: 100.0, ..Default::default() };
+        let mut s = Settings {
+            target_fps: 999,
+            render_scale: 4.0,
+            min_scale: 0.9,
+            max_scale: 0.2,
+            quality_tier: 9,
+            budget_ms: 100.0,
+            ..Default::default()
+        };
         s.clamp();
         assert_eq!(s.target_fps, 240);
         assert_eq!(s.render_scale, 1.0);

@@ -120,11 +120,17 @@ struct Engine::Impl {
     ginger_queue* queue = nullptr;
     ginger_ctx* ctx = nullptr;
     Callbacks cb;
+    perf::FramePacer pacer{60, true};
     double thermal_accum = 0.0;
     int last_thermal = -1;
 
     static void on_apply(void* user, const char* key, double value) {
         auto* self = static_cast<Impl*>(user);
+        if (key != nullptr) {
+            const std::string k(key);
+            if (k == "fps_cap" || k == "target_fps") self->pacer.set_target(static_cast<uint32_t>(value));
+            else if (k == "unlock_fps") self->pacer.set_unlock(value != 0.0);
+        }
         safe_apply(&self->cb, key, value);
     }
     static void on_log(void* user, int level, const char* msg) {
@@ -228,11 +234,31 @@ void Engine::reload() {
 }
 
 void Engine::set_target_fps(uint32_t fps) {
+    impl_->pacer.set_target(fps);
     if (impl_->queue) impl_->api.queue_target_fps(impl_->queue, fps);
 }
 
 void Engine::set_setting(const std::string& key, double value) {
+    if (key == "fps_cap" || key == "target_fps") impl_->pacer.set_target(static_cast<uint32_t>(value));
+    else if (key == "unlock_fps") impl_->pacer.set_unlock(value != 0.0);
     if (impl_->queue) impl_->api.queue_setting(impl_->queue, key.c_str(), value);
+}
+
+const perf::FramePacer& Engine::frame_pacer() const {
+    return impl_->pacer;
+}
+
+bool Engine::apply_frame_pacing(void* egl_display, void* native_window, uint32_t display_hz) {
+    if (!impl_->pacer.should_apply(display_hz)) return true;
+#if defined(__ANDROID__)
+    const bool ok = perf::apply_android(egl_display, native_window, display_hz, impl_->pacer);
+#else
+    (void)egl_display;
+    (void)native_window;
+    const bool ok = true;
+#endif
+    if (ok) impl_->pacer.mark_applied(display_hz);
+    return ok;
 }
 
 void Engine::inject_payload(const std::string& path) {

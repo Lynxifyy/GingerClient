@@ -2,14 +2,14 @@
 
 A performance-focused Roblox companion for low-end Android devices: a native
 preloader, a Luau module runtime, a budgeted GLES post-process stack, and a
-handmade Compose UI for phones and tablets.
+flat, handmade Compose UI built for landscape phones and tablets.
 
 GingerClient is built from three cooperating layers:
 
 ```
 ┌─────────────────────────────────────────────────────────────────────┐
 │  Compose UI (Kotlin)                                                │
-│  Launch · Performance · Luau modules · Studio · Settings            │
+│  Launch · Luau mods · Studio · Account · Settings                   │
 │  live FPS graph, frame-time history, thermal state, module editor   │
 └───────────────▲─────────────────────────────────────────────────────┘
                 │ JNI (NativeBridge.kt)
@@ -33,21 +33,25 @@ its types across the boundary: the seam is a small C ABI in
 
 ## What is real today
 
-- **Rust preloader** — a Luau VM with a sandboxed `ginger` API, a cooperative
-  scheduler with per-frame budgets, a hot-reloadable module registry, a
-  frame-time governor (resolution scale, FPS cap, quality tier), thermal
-  pressure handling, and a lock-free-ish command queue. 30 host tests.
+- **Rust preloader** — a Luau VM with a sandboxed `ginger` API, a min-heap
+  coroutine scheduler, a preemptive execution budget (Luau interrupt), a
+  bounded bytecode cache, a hot-reloadable module registry, a p95 frame-time
+  governor (resolution scale, FPS cap, quality tier), thermal pressure
+  handling, and a bounded command queue. 36 host tests + 2 integration tests.
+  Also mirrored at
+  [Lynxifyy/GingerRBLX-Preloader](https://github.com/Lynxifyy/GingerRBLX-Preloader).
 - **C++ engine** — dynamic symbol loading, a real ptrace `process_vm_writev`
   injector, ELF/proc-maps parsing, AArch64 trampolines, thermal monitoring via
   Android `PowerManager` and sysfs, a GLES3 post-process pipeline with
-  quality-budgeted passes, and the JNI surface.
+  quality-budgeted passes, a real frame pacer (`eglSwapInterval(0)` plus
+  `ANativeWindow_setFrameRate`), and the JNI surface.
 - **Android app** — a complete Compose UI for both phone and tablet, live
   engine telemetry, a Luau module browser/editor/runner, settings persisted in
   `SharedPreferences`, a foreground service that keeps the engine alive while
   Roblox is in the foreground, and an APK that packages all three `.so` files
   for `arm64-v8a` and `armeabi-v7a`.
-- **ImGui mod menu** — the `GingerUI` glassmorphic menu with real dual-Kawase
-  backdrop blur, vendored Dear ImGui, built as `libginger_menu.so`. It is
+- **ImGui mod menu** — a flat dark menu (Player / Visuals / World / Config) with a
+  real dual-Kawase backdrop blur, vendored Dear ImGui, built as `libginger_menu.so`. It is
   intended to be called from the injected render hook (see
   `native/ginger_core/src/menu/integration_android.cpp`).
 - **Bundled Luau modules** — anti-AFK, FOV, clean HUD, FPS booster, fullbright,
@@ -69,9 +73,10 @@ ctest --test-dir build --output-on-failure
 ```
 
 The C++ host tests do not need a GPU. The Rust suite covers the VM, scheduler,
-module registry, governor, thermal handling and the C ABI. The C++ suite covers
-ELF/maps parsing, trampolines, logging, thermal classification and the engine
-loop (which loads the Rust host library).
+module registry, governor, thermal handling, bytecode cache, execution budget
+and the C ABI. The C++ suite covers ELF/maps parsing, trampolines, logging,
+thermal classification, frame pacing and the engine loop (which loads the Rust
+host library).
 
 ### Android APK
 
@@ -108,8 +113,8 @@ is unsigned.
    quality tiers 0–3.
 4. Start the launcher. GingerClient opens Roblox, starts its foreground engine
    service, and keeps a wake lock plus a tick thread while Roblox is in front.
-5. Open **Performance** to watch FPS, p95 frame time, resolution scale, thermal
-   status, and the live frame graph.
+5. Open the **Perf** segment on the Launch page to watch FPS, p95 frame time and
+   the live frame graph, and to tune the cap and resolution scale.
 6. Open **Luau** to enable bundled modules or write your own in **Studio**.
 
 The **Performance** tab is the control surface: FPS unlock, resolution scale,
@@ -188,6 +193,12 @@ The GLES post stack is tiered:
 
 `gfx::budget_for_tier()` is the single source of truth, and every pass can be
 disabled independently.
+
+## Running Roblox inside Ginger
+
+Settings > Advanced > Launch mode. With Shizuku running, Roblox opens on a virtual display
+inside the Game page instead of switching apps; otherwise Ginger opens the Roblox app as
+before. How it works, requirements and limits: [docs/EMBEDDED_LAUNCH.md](docs/EMBEDDED_LAUNCH.md).
 
 ## Honest scope
 

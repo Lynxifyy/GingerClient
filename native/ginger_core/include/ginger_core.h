@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "ginger_preloader.h"
+#include "perf/frame_pacer.hpp"
 
 namespace ginger {
 
@@ -59,6 +60,12 @@ public:
 
     // The C++ side of quality: what the post-process pipeline should draw.
     QualityState quality() const;
+
+    // Frame pacing state (target FPS, unlock, swap interval).
+    const perf::FramePacer& frame_pacer() const;
+    // Apply to a live EGL display / native window on the render thread.
+    // No-op on non-Android hosts; returns true when the platform accepted it.
+    bool apply_frame_pacing(void* egl_display, void* native_window, uint32_t display_hz);
 
     void set_callbacks(Callbacks cb);
 

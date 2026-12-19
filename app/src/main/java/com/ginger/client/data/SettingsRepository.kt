@@ -18,6 +18,10 @@ data class Settings(
     val thermalGuard: Boolean = true,
     val reduceMotion: Boolean = false,
     val accent: String = "ember",
+    /** Comma separated local launch profiles; the active one is [profileId]. */
+    val profiles: String = "main",
+    /** "auto" uses the embedded host when Shizuku is ready, "embedded" insists on it, "external" opens the Roblox app. */
+    val launchMode: String = "auto",
 ) {
     val qualityTier: Int
         get() = when (quality) {
@@ -26,6 +30,8 @@ data class Settings(
             "Balanced" -> 2
             else -> 3
         }
+
+    val profileList: List<String> get() = profiles.split(",").map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { listOf("main") }
 
     val effectiveCap: Int
         get() = if (fpsUnlock) 144 else fpsCap
@@ -49,6 +55,8 @@ class SettingsRepository(context: Context) {
         thermalGuard = prefs.getBoolean("thermalGuard", true),
         reduceMotion = prefs.getBoolean("reduceMotion", false),
         accent = prefs.getString("accent", "ember") ?: "ember",
+        profiles = prefs.getString("profiles", "main") ?: "main",
+        launchMode = prefs.getString("launchMode", "auto") ?: "auto",
     )
 
     fun update(transform: (Settings) -> Settings) {
@@ -67,6 +75,8 @@ class SettingsRepository(context: Context) {
             .putBoolean("thermalGuard", next.thermalGuard)
             .putBoolean("reduceMotion", next.reduceMotion)
             .putString("accent", next.accent)
+            .putString("profiles", next.profiles)
+            .putString("launchMode", next.launchMode)
             .apply()
     }
 }

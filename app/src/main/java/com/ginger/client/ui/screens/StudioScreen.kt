@@ -1,239 +1,122 @@
 package com.ginger.client.ui.screens
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Code
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.ginger.client.core.NativeBridge
 import com.ginger.client.data.LuauModule
-import com.ginger.client.ui.components.GingerButton
-import com.ginger.client.ui.components.GlassCard
-import com.ginger.client.ui.components.Pill
-import com.ginger.client.ui.components.SectionHeader
-import com.ginger.client.ui.shell.AppState
-import com.ginger.client.ui.theme.Ginger
+import com.ginger.client.ui.components.*
+import com.ginger.client.ui.shell.*
+import com.ginger.client.ui.theme.*
 
-private const val SNIPPET_DEFAULT = "ginger.log(1, 'hello from studio')\nprint(ginger.stats())"
+/** Script workspace: Explorer, editor, and Output / API. Everything here talks to the live Luau engine. */
+@Composable
+fun StudioScreen(state: AppState) {
+    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Panel(Modifier.width(210.dp).fillMaxHeight()) { Explorer(state) }
+        Panel(Modifier.weight(1f).fillMaxHeight()) {
+            Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                val t = state.studioTarget
+                if (t == null) Scratch(state) else ModuleEditor(state, t, Modifier.weight(1f)) { state.studioTarget = null }
+            }
+        }
+        Panel(Modifier.width(300.dp).fillMaxHeight()) { OutputPanel(state) }
+    }
+}
 
 @Composable
-fun StudioScreen(state: AppState, tablet: Boolean) {
+private fun ColumnScope.Scratch(state: AppState) {
+    Row(verticalAlignment = Alignment.CenterVertically) { Text("Scratch.luau", style = GType.Title, modifier = Modifier.weight(1f)); Tag("Not saved", false) }
+    LuauEditor(state.studioDraft, { state.studioDraft = it }, Modifier.weight(1f).fillMaxWidth())
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        GButton("Run", { state.runSnippet(state.studioDraft) }, icon = GI.Play, kind = BtnKind.Primary)
+        GButton("Reload modules", { state.engine.reload() }, icon = GI.Refresh)
+    }
+}
+
+@Composable
+private fun Explorer(state: AppState) {
+    val (mine, builtIn) = state.modules.partition { !it.builtIn }
+    LazyColumn(Modifier.fillMaxSize().padding(8.dp)) {
+        item {
+            Row(Modifier.fillMaxWidth().padding(start = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Explorer", style = GType.Label, modifier = Modifier.weight(1f))
+                IconBtn(GI.Plus, "New module", {
+                    val m = LuauModule("user_${System.currentTimeMillis()}", "My module", "A custom GingerClient module", "You", "Custom", "1.0.0", false, "ginger.log(1, 'hello')\n")
+                    state.saveModule(m); state.studioTarget = m
+                }, size = 30.dp)
+            }
+        }
+        item { Node("Scratch", GI.Script, state.studioTarget == null) { state.studioTarget = null } }
+        item { Text("Your modules", style = GType.Label, modifier = Modifier.padding(start = 6.dp, top = 10.dp, bottom = 4.dp)) }
+        if (mine.isEmpty()) item { Text("None yet", style = GType.Label.copy(color = GColor.Low), modifier = Modifier.padding(start = 12.dp)) }
+        items(mine, key = { it.id }) { m -> Node(m.name, GI.Script, state.studioTarget?.id == m.id) { state.studioTarget = m } }
+        item { Text("Built in", style = GType.Label, modifier = Modifier.padding(start = 6.dp, top = 10.dp, bottom = 4.dp)) }
+        items(builtIn, key = { it.id }) { m -> Node(m.name, GI.Cube, state.studioTarget?.id == m.id) { state.studioTarget = m } }
+    }
+}
+
+@Composable
+private fun Node(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, selected: Boolean, onClick: () -> Unit) {
+    val acc = LocalAccent.current.color
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(if (selected) acc.copy(0.18f) else Color.Transparent)
+            .clickable(remember { MutableInteractionSource() }, null, onClick = onClick).padding(horizontal = 8.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(icon, null, Modifier.size(15.dp), tint = if (selected) acc else GColor.Mid)
+        Text(label, style = GType.Body.copy(color = if (selected) GColor.Text else GColor.Mid), maxLines = 1)
+    }
+}
+
+@Composable
+private fun OutputPanel(state: AppState) {
     val log by state.engine.log.collectAsStateWithLifecycle()
-    var snippet by remember { mutableStateOf(SNIPPET_DEFAULT) }
-    val consoleScroll = rememberScrollState()
-
-    LaunchedEffect(log) {
-        runCatching { consoleScroll.animateScrollTo(consoleScroll.maxValue) }
-    }
-
-    val console: @Composable () -> Unit = {
-        GlassCard(glow = Ginger.colors.mint) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.Terminal, contentDescription = null, tint = Ginger.colors.mint, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Console", color = Ginger.colors.textPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                Spacer(Modifier.weight(1f))
-                Pill("${log.lines().count { it.isNotBlank() }} lines", Ginger.colors.mint)
+    val scroll = rememberScrollState()
+    LaunchedEffect(log) { runCatching { scroll.animateScrollTo(scroll.maxValue) } }
+    Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SegTabs(listOf("Output", "API"), state.studioOutputTab, { state.studioOutputTab = it }, Modifier.fillMaxWidth())
+        if (state.studioOutputTab == 0) {
+            Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(GRadius.Field)).background(GColor.Field).border(1.dp, GColor.Border, RoundedCornerShape(GRadius.Field)).verticalScroll(scroll).padding(10.dp)) {
+                Text(log.ifBlank { if (NativeBridge.available) "no output yet, run a snippet" else "native engine not built" }, style = GType.Mono.copy(color = GColor.Mid))
             }
-            Spacer(Modifier.height(10.dp))
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(220.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Ginger.colors.backgroundDeep)
-                    .border(1.dp, Ginger.colors.stroke, RoundedCornerShape(14.dp))
-                    .verticalScroll(consoleScroll)
-                    .padding(12.dp),
-            ) {
-                Text(
-                    log.ifBlank { "no output yet — run a snippet below" },
-                    color = Ginger.colors.textSecondary,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp,
-                    lineHeight = 17.sp,
-                )
-            }
-            Spacer(Modifier.height(10.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                BasicTextField(
-                    value = snippet,
-                    onValueChange = { snippet = it },
-                    textStyle = TextStyle(
-                        fontFamily = FontFamily.Monospace,
-                        color = Ginger.colors.textPrimary,
-                        fontSize = 12.sp,
-                    ),
-                    cursorBrush = SolidColor(Ginger.colors.accent),
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Ginger.colors.surfaceRaised)
-                        .border(1.dp, Ginger.colors.stroke, RoundedCornerShape(12.dp))
-                        .padding(horizontal = 12.dp, vertical = 12.dp),
-                )
-                Spacer(Modifier.width(10.dp))
-                GingerButton("Run", { state.runSnippet(snippet) }, icon = Icons.Filled.PlayArrow)
-            }
-        }
-    }
-
-    val api: @Composable () -> Unit = {
-        GlassCard(glow = Ginger.colors.violet) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.Code, contentDescription = null, tint = Ginger.colors.violet, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("ginger API", color = Ginger.colors.textPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-            }
-            Spacer(Modifier.height(10.dp))
-            ApiRow("ginger.perf.set(key, value)", "fps_cap · render_scale · quality_tier · budget_ms · thermal_guard · shaders")
-            ApiRow("ginger.perf.get(key)", "read a governor setting")
-            ApiRow("ginger.stats()", "fps · frame_ms · p95_ms · resolution_scale · fps_cap · quality_tier · tasks")
-            ApiRow("ginger.on_tick(fn)", "run fn(dt) every scheduler tick")
-            ApiRow("ginger.off_tick(id)", "stop a tick callback")
-            ApiRow("task.spawn(fn, ...)", "cooperative coroutine")
-            ApiRow("task.wait(seconds)", "yield inside a task")
-            ApiRow("task.delay(seconds, fn)", "defer work")
-            ApiRow("ginger.log(level, msg)", "0 debug · 1 info · 2 warn · 3 error")
-            ApiRow("ginger.version", "preloader version string")
-        }
-    }
-
-    val userModules: @Composable () -> Unit = {
-        GlassCard {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Your modules", color = Ginger.colors.textPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                Spacer(Modifier.weight(1f))
-                GingerButton("New", {
-                    state.editing = LuauModule(
-                        id = "user_${System.currentTimeMillis()}",
-                        name = "My module",
-                        description = "A custom GingerClient module",
-                        author = "You",
-                        category = "Custom",
-                        version = "1.0.0",
-                        builtIn = false,
-                        source = "ginger.log(1, 'hello')\n",
-                    )
-                }, icon = Icons.Filled.Add, variant = com.ginger.client.ui.components.ButtonVariant.Soft)
-            }
-            Spacer(Modifier.height(8.dp))
-            val mine = state.modules.filter { !it.builtIn }
-            if (mine.isEmpty()) {
-                Text("No custom modules yet. Create one and it appears in Modules.", color = Ginger.colors.textMuted, fontSize = 12.sp)
-            } else {
-                mine.forEach { m ->
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(m.name, color = Ginger.colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                            Text(m.description, color = Ginger.colors.textMuted, fontSize = 11.sp, maxLines = 1)
-                        }
-                        Icon(
-                            Icons.Filled.Edit,
-                            contentDescription = "Edit",
-                            tint = Ginger.colors.accent,
-                            modifier = Modifier
-                                .size(18.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable { state.editing = m },
-                        )
-                        Spacer(Modifier.width(14.dp))
-                        Icon(
-                            Icons.Filled.Delete,
-                            contentDescription = "Delete",
-                            tint = Ginger.colors.danger,
-                            modifier = Modifier
-                                .size(18.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable { state.deleteModule(m.id) },
-                        )
+        } else {
+            LazyColumn(Modifier.weight(1f)) {
+                items(Api) { (sig, desc) ->
+                    Column(Modifier.padding(vertical = 6.dp)) {
+                        Text(sig, style = GType.Mono.copy(color = LocalAccent.current.color, fontSize = 11.sp))
+                        Text(desc, style = GType.Label)
                     }
+                    HDivider()
                 }
             }
         }
     }
-
-    if (tablet) {
-        Row(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(22.dp)) {
-            Column(Modifier.weight(1.15f).verticalScroll(rememberScrollState())) {
-                SectionHeader(eyebrow = "Author", title = "Studio", subtitle = "Write, run and ship Luau modules.")
-                Spacer(Modifier.height(16.dp))
-                console()
-                Spacer(Modifier.height(16.dp))
-                userModules()
-                Spacer(Modifier.height(16.dp))
-            }
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                api()
-                Spacer(Modifier.height(16.dp))
-            }
-        }
-    } else {
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp)) {
-            SectionHeader(eyebrow = "Author", title = "Studio", subtitle = "Write, run and ship Luau modules.")
-            Spacer(Modifier.height(16.dp))
-            console()
-            Spacer(Modifier.height(16.dp))
-            api()
-            Spacer(Modifier.height(16.dp))
-            userModules()
-            Spacer(Modifier.height(20.dp))
-        }
-    }
-
-    state.editing?.let { module ->
-        ModuleEditorDialog(state, module, onDismiss = { state.editing = null })
-    }
 }
 
-@Composable
-private fun ApiRow(signature: String, hint: String) {
-    Column(Modifier.padding(vertical = 6.dp)) {
-        Text(signature, color = Ginger.colors.accentSoft, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
-        Text(hint, color = Ginger.colors.textMuted, fontSize = 10.sp)
-    }
-}
+
+private val Api = listOf(
+    "ginger.perf.set(key, value)" to "fps_cap, render_scale, quality_tier, budget_ms, thermal_guard, shaders",
+    "ginger.perf.get(key)" to "read a governor setting",
+    "ginger.stats()" to "fps, frame_ms, p95_ms, resolution_scale, fps_cap, quality_tier, tasks",
+    "ginger.on_tick(fn)" to "run fn(dt) every scheduler tick",
+    "ginger.off_tick(id)" to "stop a tick callback",
+    "task.spawn(fn, ...)" to "cooperative coroutine",
+    "task.wait(seconds)" to "yield inside a task",
+    "task.delay(seconds, fn)" to "defer work",
+    "ginger.log(level, msg)" to "0 debug, 1 info, 2 warn, 3 error",
+    "ginger.version" to "preloader version string",
+)

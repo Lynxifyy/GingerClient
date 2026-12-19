@@ -9,6 +9,12 @@ use ginger_preloader::Vm;
 use std::path::PathBuf;
 
 fn modules_dir() -> PathBuf {
+    // The standalone preloader repo vendors the modules next to the crate; in
+    // the GingerClient monorepo they live in the Android assets tree.
+    let local = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/modules");
+    if local.is_dir() {
+        return local;
+    }
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../app/src/main/assets/modules")
         .canonicalize()
@@ -37,12 +43,17 @@ fn every_bundled_module_loads_and_ticks_cleanly() {
             .expect("manifest id")
             .to_string();
         let source = std::fs::read_to_string(manifest_path.with_extension("luau")).expect("source");
-        vm.load_module(&manifest, &source).unwrap_or_else(|e| panic!("{id}: {e}"));
+        vm.load_module(&manifest, &source)
+            .unwrap_or_else(|e| panic!("{id}: {e}"));
         vm.enable_module(&id);
         ids.push(id);
     }
 
-    assert!(ids.len() >= 8, "expected the bundled module set, found {:?}", ids);
+    assert!(
+        ids.len() >= 8,
+        "expected the bundled module set, found {:?}",
+        ids
+    );
 
     for _ in 0..180 {
         vm.tick(1.0 / 60.0);

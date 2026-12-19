@@ -14,3 +14,7 @@ local.properties
 .openhands/
 native/ginger_preloader/target/
 .kotlin/
+*.xapk
+*.apks
+roblox-apk/
+__pycache__/

@@ -1,4 +1,8 @@
 #![allow(non_camel_case_types)]
+// These are `extern "C"` entry points. Every pointer is null-checked before it
+// is dereferenced, and the contract is documented in ginger_preloader.h; marking
+// them `unsafe fn` would only make the C side noisier without adding a check.
+#![allow(clippy::not_unsafe_ptr_arg_deref)]
 
 //! Stable C ABI. Two handles:
 //!  * `ginger_queue`  — thread-safe command channel (UI thread → tick thread)
@@ -70,7 +74,9 @@ fn cstr(ptr: *const c_char) -> String {
     if ptr.is_null() {
         return String::new();
     }
-    unsafe { std::ffi::CStr::from_ptr(ptr) }.to_string_lossy().into_owned()
+    unsafe { std::ffi::CStr::from_ptr(ptr) }
+        .to_string_lossy()
+        .into_owned()
 }
 
 fn host_from(ops: *const ginger_host_ops) -> HostOps {
@@ -78,7 +84,12 @@ fn host_from(ops: *const ginger_host_ops) -> HostOps {
         return HostOps::default();
     }
     let o = unsafe { &*ops };
-    HostOps { user: o.user, apply_quality: o.apply_quality, log: o.log, inject_payload: o.inject_payload }
+    HostOps {
+        user: o.user,
+        apply_quality: o.apply_quality,
+        log: o.log,
+        inject_payload: o.inject_payload,
+    }
 }
 
 #[no_mangle]
@@ -99,23 +110,42 @@ pub extern "C" fn ginger_queue_free(p: *mut ginger_queue) {
 }
 
 #[no_mangle]
-pub extern "C" fn ginger_queue_run_script(p: *mut ginger_queue, name: *const c_char, src: *const c_char, len: usize) {
+pub extern "C" fn ginger_queue_run_script(
+    p: *mut ginger_queue,
+    name: *const c_char,
+    src: *const c_char,
+    len: usize,
+) {
     if let Some(q) = unsafe { p.as_ref() } {
-        q.q.post(Command::RunScript { name: cstr(name), source: utf8(src, len) });
+        q.q.post(Command::RunScript {
+            name: cstr(name),
+            source: utf8(src, len),
+        });
     }
 }
 
 #[no_mangle]
 pub extern "C" fn ginger_queue_set_module(p: *mut ginger_queue, id: *const c_char, enabled: i32) {
     if let Some(q) = unsafe { p.as_ref() } {
-        q.q.post(Command::SetModule { id: cstr(id), enabled: enabled != 0 });
+        q.q.post(Command::SetModule {
+            id: cstr(id),
+            enabled: enabled != 0,
+        });
     }
 }
 
 #[no_mangle]
-pub extern "C" fn ginger_queue_load_module(p: *mut ginger_queue, manifest: *const c_char, src: *const c_char, len: usize) {
+pub extern "C" fn ginger_queue_load_module(
+    p: *mut ginger_queue,
+    manifest: *const c_char,
+    src: *const c_char,
+    len: usize,
+) {
     if let Some(q) = unsafe { p.as_ref() } {
-        q.q.post(Command::LoadModule { manifest: cstr(manifest), source: utf8(src, len) });
+        q.q.post(Command::LoadModule {
+            manifest: cstr(manifest),
+            source: utf8(src, len),
+        });
     }
 }
 
@@ -143,7 +173,10 @@ pub extern "C" fn ginger_queue_target_fps(p: *mut ginger_queue, fps: u32) {
 #[no_mangle]
 pub extern "C" fn ginger_queue_setting(p: *mut ginger_queue, key: *const c_char, value: f64) {
     if let Some(q) = unsafe { p.as_ref() } {
-        q.q.post(Command::ApplySetting { key: cstr(key), value });
+        q.q.post(Command::ApplySetting {
+            key: cstr(key),
+            value,
+        });
     }
 }
 
@@ -155,8 +188,13 @@ pub extern "C" fn ginger_queue_inject(p: *mut ginger_queue, path: *const c_char)
 }
 
 #[no_mangle]
-pub extern "C" fn ginger_create(q: *mut ginger_queue, ops: *const ginger_host_ops) -> *mut ginger_ctx {
-    let Some(queue) = (unsafe { q.as_ref() }) else { return std::ptr::null_mut() };
+pub extern "C" fn ginger_create(
+    q: *mut ginger_queue,
+    ops: *const ginger_host_ops,
+) -> *mut ginger_ctx {
+    let Some(queue) = (unsafe { q.as_ref() }) else {
+        return std::ptr::null_mut();
+    };
     let host = host_from(ops);
     match catch_unwind(AssertUnwindSafe(|| Vm::new(queue.q.clone(), host))) {
         Ok(Ok(vm)) => Box::into_raw(Box::new(ginger_ctx {
@@ -178,7 +216,9 @@ pub extern "C" fn ginger_destroy(p: *mut ginger_ctx) {
 
 #[no_mangle]
 pub extern "C" fn ginger_tick(p: *mut ginger_ctx, dt: f64) -> i32 {
-    let Some(ctx) = (unsafe { p.as_mut() }) else { return -1 };
+    let Some(ctx) = (unsafe { p.as_mut() }) else {
+        return -1;
+    };
     let Ok(mut vm) = ctx.vm.lock() else { return -1 };
 
     let reports = ctx.frame_count.swap(0, Ordering::AcqRel);
@@ -210,7 +250,9 @@ pub extern "C" fn ginger_report_frame(p: *mut ginger_ctx, frame_ms: f64, thermal
 
 #[no_mangle]
 pub extern "C" fn ginger_set_thermal(p: *mut ginger_ctx, thermal: i32) {
-    let Some(ctx) = (unsafe { p.as_mut() }) else { return };
+    let Some(ctx) = (unsafe { p.as_mut() }) else {
+        return;
+    };
     if let Ok(mut vm) = ctx.vm.lock() {
         let _ = catch_unwind(AssertUnwindSafe(|| vm.set_thermal(thermal)));
     }
@@ -218,8 +260,12 @@ pub extern "C" fn ginger_set_thermal(p: *mut ginger_ctx, thermal: i32) {
 
 #[no_mangle]
 pub extern "C" fn ginger_get_stats(p: *const ginger_ctx) -> ginger_stats {
-    let Some(ctx) = (unsafe { p.as_ref() }) else { return ginger_stats::default() };
-    let Ok(vm) = ctx.vm.lock() else { return ginger_stats::default() };
+    let Some(ctx) = (unsafe { p.as_ref() }) else {
+        return ginger_stats::default();
+    };
+    let Ok(vm) = ctx.vm.lock() else {
+        return ginger_stats::default();
+    };
     match catch_unwind(AssertUnwindSafe(|| vm.stats())) {
         Ok(s) => ginger_stats {
             tasks: s.tasks,
@@ -254,21 +300,27 @@ fn copy_out(s: &str, buf: *mut c_char, len: usize) -> usize {
 
 #[no_mangle]
 pub extern "C" fn ginger_copy_log(p: *const ginger_ctx, buf: *mut c_char, len: usize) -> usize {
-    let Some(ctx) = (unsafe { p.as_ref() }) else { return 0 };
+    let Some(ctx) = (unsafe { p.as_ref() }) else {
+        return 0;
+    };
     let Ok(vm) = ctx.vm.lock() else { return 0 };
     copy_out(&vm.log_snapshot(), buf, len)
 }
 
 #[no_mangle]
 pub extern "C" fn ginger_copy_modules(p: *const ginger_ctx, buf: *mut c_char, len: usize) -> usize {
-    let Some(ctx) = (unsafe { p.as_ref() }) else { return 0 };
+    let Some(ctx) = (unsafe { p.as_ref() }) else {
+        return 0;
+    };
     let Ok(vm) = ctx.vm.lock() else { return 0 };
     copy_out(&vm.modules_json(), buf, len)
 }
 
 #[no_mangle]
 pub extern "C" fn ginger_copy_frames(p: *const ginger_ctx, buf: *mut f32, len: usize) -> usize {
-    let Some(ctx) = (unsafe { p.as_ref() }) else { return 0 };
+    let Some(ctx) = (unsafe { p.as_ref() }) else {
+        return 0;
+    };
     let Ok(vm) = ctx.vm.lock() else { return 0 };
     let frames = vm.frames_snapshot();
     let n = frames.len().min(len);
@@ -280,7 +332,9 @@ pub extern "C" fn ginger_copy_frames(p: *const ginger_ctx, buf: *mut f32, len: u
 
 #[no_mangle]
 pub extern "C" fn ginger_uptime(p: *const ginger_ctx) -> f64 {
-    let Some(ctx) = (unsafe { p.as_ref() }) else { return 0.0 };
+    let Some(ctx) = (unsafe { p.as_ref() }) else {
+        return 0.0;
+    };
     let Ok(vm) = ctx.vm.lock() else { return 0.0 };
     vm.uptime()
 }

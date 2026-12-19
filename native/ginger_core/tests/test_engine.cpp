@@ -34,6 +34,18 @@ TEST(engine_forwards_quality_to_host) {
     CHECK(applied > 0);
 }
 
+TEST(engine_frame_pacer_tracks_settings) {
+    ginger::Engine e;
+    CHECK(e.ok());
+    e.set_setting("fps_cap", 90);
+    e.set_setting("unlock_fps", 0);
+    CHECK_EQ(e.frame_pacer().target_fps(), 90u);
+    CHECK(!e.frame_pacer().unlocked());
+    e.set_setting("unlock_fps", 1);
+    CHECK(e.frame_pacer().unlocked());
+    CHECK_EQ(e.frame_pacer().swap_interval(), 0);
+}
+
 TEST(engine_loads_and_reports_modules) {
     ginger::Engine e;
     CHECK(e.ok());

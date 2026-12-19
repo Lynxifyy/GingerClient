@@ -1,0 +1,64 @@
+package com.ginger.client.ui.theme
+
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.unit.dp
+
+/** Ginger icon set: 24 grid, 1.6 stroke, round caps. Plain path data, tint with Icon(tint = ...). */
+object GI {
+    private fun icon(name: String, vararg paths: String): ImageVector =
+        ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
+            paths.forEach { d ->
+                addPath(
+                    pathData = PathParser().parsePathString(d).toNodes(),
+                    stroke = SolidColor(Color.Black), strokeLineWidth = 1.6f,
+                    strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round,
+                )
+            }
+        }.build()
+
+    val Launch: ImageVector by lazy { icon("Launch", "M12 3c3.6 1.6 5.6 5.2 5 9.2L14.6 15H9.4L7 12.2C6.4 8.2 8.4 4.6 12 3z", "M9.4 15L7.5 20l4.5-2.2", "M14.6 15l1.9 5-4.5-2.2", "M12 9.5v.01") }
+    val Luau: ImageVector by lazy { icon("Luau", "M8 7l-5 5 5 5", "M16 7l5 5-5 5", "M13.5 5l-3 14") }
+    val Studio: ImageVector by lazy { icon("Studio", "M12 2.5l8.5 4.5v10L12 21.5 3.5 17V7z", "M12 12l8.5-5", "M12 12v9.5", "M12 12L3.5 7") }
+    val Account: ImageVector by lazy { icon("Account", "M12 12a4 4 0 100-8 4 4 0 000 8z", "M4.5 20.5c0-3.9 3.4-6.5 7.5-6.5s7.5 2.6 7.5 6.5") }
+    val Info: ImageVector by lazy { icon("Info", "M12 21a9 9 0 100-18 9 9 0 000 18z", "M12 11v5.5", "M12 7.6v.01") }
+    val Settings: ImageVector by lazy { icon("Settings", "M4 7h9", "M17 7h3", "M4 17h3", "M11 17h9", "M15 4.5v5", "M9 14.5v5") }
+    val Close: ImageVector by lazy { icon("Close", "M6 6l12 12", "M18 6L6 18") }
+    val Check: ImageVector by lazy { icon("Check", "M5 12.5l4.5 4.5L19 7.5") }
+    val Chevron: ImageVector by lazy { icon("Chevron", "M9 6l6 6-6 6") }
+    val Search: ImageVector by lazy { icon("Search", "M11 18a7 7 0 100-14 7 7 0 000 14z", "M20.5 20.5L16 16") }
+    val Bolt: ImageVector by lazy { icon("Bolt", "M13 2.5L5 13.5h6l-1 8 8-11h-6l1-8z") }
+    val Plus: ImageVector by lazy { icon("Plus", "M12 5v14", "M5 12h14") }
+    val Download: ImageVector by lazy { icon("Download", "M12 4v11", "M7 11l5 5 5-5", "M5 20h14") }
+    val Folder: ImageVector by lazy { icon("Folder", "M3.5 7.5a2 2 0 012-2h4l2 2.5h7a2 2 0 012 2v7.5a2 2 0 01-2 2h-13a2 2 0 01-2-2z") }
+    val Shield: ImageVector by lazy { icon("Shield", "M12 3l7.5 3v5.5c0 4.5-3.2 8.2-7.5 9.5-4.3-1.3-7.5-5-7.5-9.5V6z") }
+    val Palette: ImageVector by lazy { icon("Palette", "M12 3a9 9 0 100 18c1.4 0 2-1 1.5-2.2-.6-1.4.2-2.8 1.7-2.8H17a4 4 0 004-4c0-4.4-4-9-9-9z", "M7.5 11.5v.01", "M10 7.5v.01", "M14.5 7.5v.01") }
+    val Gauge: ImageVector by lazy { icon("Gauge", "M3.5 17a9 9 0 1117 0", "M12 17l4-6", "M12 17v.01") }
+    val Terminal: ImageVector by lazy { icon("Terminal", "M4 5.5h16a1 1 0 011 1v11a1 1 0 01-1 1H4a1 1 0 01-1-1v-11a1 1 0 011-1z", "M7 10l3 2.5L7 15", "M12.5 15H17") }
+    val Copy: ImageVector by lazy { icon("Copy", "M9 9h10a1 1 0 011 1v10a1 1 0 01-1 1H9a1 1 0 01-1-1V10a1 1 0 011-1z", "M5 15H4.5a1 1 0 01-1-1V4.5a1 1 0 011-1H14a1 1 0 011 1V5") }
+    val Logout: ImageVector by lazy { icon("Logout", "M10 4H5.5a1 1 0 00-1 1v14a1 1 0 001 1H10", "M15 8l4 4-4 4", "M19 12H9.5") }
+    val Edit: ImageVector by lazy { icon("Edit", "M4 20l1-4.5L16.5 4a2 2 0 013 3L8 18.5z", "M14.5 6l3.5 3.5") }
+    val Play: ImageVector by lazy { icon("Play", "M7 4.5v15l12.5-7.5z") }
+    val Refresh: ImageVector by lazy { icon("Refresh", "M20 12a8 8 0 10-2.4 5.7", "M20 5v5h-5") }
+    val Cube: ImageVector by lazy { icon("Cube", "M12 2.5l8.5 4.5v10L12 21.5 3.5 17V7z") }
+    val Layers: ImageVector by lazy { icon("Layers", "M12 3l9 5-9 5-9-5z", "M3 12.5l9 5 9-5", "M3 16.5l9 5 9-5") }
+    val Back: ImageVector by lazy { icon("Back", "M15 6l-6 6 6 6") }
+    val ChevronDown: ImageVector by lazy { icon("ChevronDown", "M6 9l6 6 6-6") }
+    val Bell: ImageVector by lazy { icon("Bell", "M6 16.5V11a6 6 0 1112 0v5.5l1.5 2h-15z", "M10 21h4") }
+    val Cursor: ImageVector by lazy { icon("Cursor", "M6 4l12 7-5.5 1.5L10 18z") }
+    val Move: ImageVector by lazy { icon("Move", "M12 3v18", "M3 12h18", "M9 6l3-3 3 3", "M9 18l3 3 3-3", "M6 9l-3 3 3 3", "M18 9l3 3-3 3") }
+    val Scale: ImageVector by lazy { icon("Scale", "M14 4h6v6", "M20 4l-7 7", "M10 20H4v-6", "M4 20l7-7") }
+    val Stop: ImageVector by lazy { icon("Stop", "M7 7h10v10H7z") }
+    val Verified: ImageVector by lazy { icon("Verified", "M12 21a9 9 0 100-18 9 9 0 000 18z", "M8.5 12.2l2.4 2.4 4.6-4.9") }
+    val Logo: ImageVector by lazy { icon("Logo", "M18.6 7.4A8 8 0 1020 12h-7") }
+    val Sort: ImageVector by lazy { icon("Sort", "M4 7h9", "M4 12h6", "M4 17h3", "M17 6v12", "M14 15l3 3 3-3") }
+    val Script: ImageVector by lazy { icon("Script", "M7 3h7l4 4v14H7z", "M14 3v4h4", "M10 12h5", "M10 16h5") }
+    val Globe: ImageVector by lazy { icon("Globe", "M12 21a9 9 0 100-18 9 9 0 000 18z", "M3 12h18", "M12 3c2.5 2.6 3.7 5.6 3.7 9s-1.2 6.4-3.7 9c-2.5-2.6-3.7-5.6-3.7-9S9.5 5.6 12 3z") }
+    val Trash: ImageVector by lazy { icon("Trash", "M4 7h16", "M10 11v6", "M14 11v6", "M6 7l1 13h10l1-13", "M9 7V4h6v3") }
+    val Expand: ImageVector by lazy { icon("Expand", "M4 9V4h5", "M20 9V4h-5", "M4 15v5h5", "M20 15v5h-5") }
+    val Wifi: ImageVector by lazy { icon("Wifi", "M5 12.5a10 10 0 0114 0", "M8.2 15.7a5.5 5.5 0 017.6 0", "M12 19v.01") }
+}

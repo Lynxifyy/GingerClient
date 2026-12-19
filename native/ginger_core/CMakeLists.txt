@@ -17,6 +17,7 @@ add_library(ginger_core_pure STATIC
     src/inject/injector.cpp
     src/gfx/post_process.cpp
     src/perf/thermal.cpp
+    src/perf/frame_pacer.cpp
 )
 target_include_directories(ginger_core_pure PUBLIC include src)
 target_compile_options(ginger_core_pure PRIVATE -Wall -Wextra -Wpedantic)
@@ -102,6 +103,7 @@ add_executable(ginger_core_tests
     tests/test_trampoline.cpp
     tests/test_gfx.cpp
     tests/test_thermal.cpp
+    tests/test_frame_pacer.cpp
     tests/test_log.cpp
 )
 target_link_libraries(ginger_core_tests PRIVATE ginger_core_pure)

@@ -1,5 +1,5 @@
 #pragma once
-// Ginger mod menu: glassmorphic Dear ImGui overlay. 3-column module grid, 4 tabs.
+// Ginger mod menu: flat dark Dear ImGui overlay. 3-column module grid, 4 tabs.
 struct ImGuiIO;
 namespace ginger {
     void Init();                         // call once after ImGui::CreateContext()

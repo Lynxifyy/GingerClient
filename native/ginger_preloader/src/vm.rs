@@ -8,9 +8,11 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::Instant;
 
-use mlua::{Function, Lua, RegistryKey, Table, Value};
+use mlua::{Function, Lua, RegistryKey, Table, Value, VmState};
 
 use crate::config::Settings;
 use crate::host::HostOps;
@@ -37,6 +39,8 @@ struct Shared {
     pending_quality: Vec<(String, f64)>,
     modules_enabled: u32,
     errors: u64,
+    compiles: u64,
+    budget_ms: f64,
     host: HostOps,
 }
 
@@ -53,6 +57,7 @@ pub struct StatsData {
     pub thermal: i32,
     pub modules_enabled: u32,
     pub errors: u64,
+    pub compiles: u64,
     pub budget_ms: f64,
 }
 
@@ -66,6 +71,15 @@ pub struct Vm {
     frames: u64,
     frame_hist: VecDeque<f32>,
     started: Instant,
+    /// Compiled Luau bytecode, keyed by module id, with a source hash so an
+    /// edited module recompiles while an unchanged one is loaded from cache.
+    compiled: HashMap<String, (u64, Vec<u8>)>,
+    compiled_order: VecDeque<String>,
+    compiles: u64,
+    /// Tick/load deadline in nanoseconds since `budget_epoch`; 0 disables the
+    /// interrupt. Checked by Luau on calls and loop back-edges.
+    budget_deadline: Arc<AtomicU64>,
+    budget_epoch: Instant,
 }
 
 const PRELUDE: &str = r#"
@@ -93,10 +107,27 @@ impl Vm {
     pub fn new(queue: Queue, host: HostOps) -> mlua::Result<Self> {
         let lua = Lua::new();
         let settings = Settings::default();
-        let mut cfg = GovernorConfig::default();
-        cfg.target_fps = settings.target_fps;
-        cfg.min_scale = settings.min_scale;
-        cfg.max_scale = settings.max_scale;
+        let budget_epoch = Instant::now();
+        let budget_deadline = Arc::new(AtomicU64::new(0));
+        {
+            let deadline = budget_deadline.clone();
+            lua.set_interrupt(move |_| {
+                let d = deadline.load(Ordering::Relaxed);
+                if d != 0 && budget_epoch.elapsed().as_nanos() as u64 > d {
+                    Err(mlua::Error::RuntimeError(
+                        "ginger: execution budget exceeded".into(),
+                    ))
+                } else {
+                    Ok(VmState::Continue)
+                }
+            });
+        }
+        let cfg = GovernorConfig {
+            target_fps: settings.target_fps,
+            min_scale: settings.min_scale,
+            max_scale: settings.max_scale,
+            ..GovernorConfig::default()
+        };
 
         let shared = Rc::new(RefCell::new(Shared {
             sched: Scheduler::new(),
@@ -109,6 +140,8 @@ impl Vm {
             pending_quality: Vec::new(),
             modules_enabled: 0,
             errors: 0,
+            compiles: 0,
+            budget_ms: settings.budget_ms,
             host,
         }));
 
@@ -122,6 +155,11 @@ impl Vm {
             frames: 0,
             frame_hist: VecDeque::with_capacity(180),
             started: Instant::now(),
+            compiled: HashMap::new(),
+            compiled_order: VecDeque::new(),
+            compiles: 0,
+            budget_deadline,
+            budget_epoch,
         };
         vm.install()?;
         Ok(vm)
@@ -133,58 +171,70 @@ impl Vm {
         // __ginger_spawn(f, delay) -> id
         {
             let shared = self.shared.clone();
-            let f = self.lua.create_function(move |lua, (func, delay): (Function, Option<f64>)| {
-                let mut sh = shared.borrow_mut();
-                let tag = sh.current_tag.clone();
-                let id = sh.sched.spawn(lua, func, delay.unwrap_or(0.0), tag, "task".into())?;
-                Ok(id)
-            })?;
+            let f =
+                self.lua
+                    .create_function(move |lua, (func, delay): (Function, Option<f64>)| {
+                        let mut sh = shared.borrow_mut();
+                        let tag = sh.current_tag.clone();
+                        let id =
+                            sh.sched
+                                .spawn(lua, func, delay.unwrap_or(0.0), tag, "task".into())?;
+                        Ok(id)
+                    })?;
             globals.set("__ginger_spawn", f)?;
         }
 
         // __ginger_clock() -> now
         {
             let shared = self.shared.clone();
-            let f = self.lua.create_function(move |_, ()| Ok(shared.borrow().sched.now()))?;
+            let f = self
+                .lua
+                .create_function(move |_, ()| Ok(shared.borrow().sched.now()))?;
             globals.set("__ginger_clock", f)?;
         }
 
         // __ginger_log(level, msg)
         {
             let shared = self.shared.clone();
-            let f = self.lua.create_function(move |_, (level, msg): (i32, String)| {
-                let mut sh = shared.borrow_mut();
-                let lvl = match level {
-                    0 => Level::Debug,
-                    1 => Level::Info,
-                    2 => Level::Warn,
-                    _ => Level::Error,
-                };
-                sh.log.push(lvl, &msg);
-                let host = sh.host;
-                drop(sh);
-                host.log(level, &msg);
-                Ok(())
-            })?;
+            let f = self
+                .lua
+                .create_function(move |_, (level, msg): (i32, String)| {
+                    let mut sh = shared.borrow_mut();
+                    let lvl = match level {
+                        0 => Level::Debug,
+                        1 => Level::Info,
+                        2 => Level::Warn,
+                        _ => Level::Error,
+                    };
+                    sh.log.push(lvl, &msg);
+                    let host = sh.host;
+                    drop(sh);
+                    host.log(level, &msg);
+                    Ok(())
+                })?;
             globals.set("__ginger_log", f)?;
         }
 
         // __ginger_set(key, value)
         {
             let shared = self.shared.clone();
-            let f = self.lua.create_function(move |_, (key, value): (String, f64)| {
-                let mut sh = shared.borrow_mut();
-                sh.knobs.insert(key.clone(), value);
-                sh.pending_quality.push((key, value));
-                Ok(())
-            })?;
+            let f = self
+                .lua
+                .create_function(move |_, (key, value): (String, f64)| {
+                    let mut sh = shared.borrow_mut();
+                    sh.knobs.insert(key.clone(), value);
+                    sh.pending_quality.push((key, value));
+                    Ok(())
+                })?;
             globals.set("__ginger_set", f)?;
         }
 
         // __ginger_get(key) -> value?
         {
             let shared = self.shared.clone();
-            let f = self.lua.create_function(move |_, key: String| Ok(shared.borrow().knobs.get(&key).copied()))?;
+            let f = self.lua.create_function(move |_, key: String| {
+                Ok(shared.borrow().knobs.get(&key).copied())
+            })?;
             globals.set("__ginger_get", f)?;
         }
 
@@ -222,10 +272,12 @@ impl Vm {
         ginger.set("version", env!("CARGO_PKG_VERSION"))?;
         {
             let g = globals.clone();
-            let log = self.lua.create_function(move |_, (level, msg): (i32, String)| {
-                let f: Function = g.get("__ginger_log")?;
-                f.call::<()>((level, msg))
-            })?;
+            let log = self
+                .lua
+                .create_function(move |_, (level, msg): (i32, String)| {
+                    let f: Function = g.get("__ginger_log")?;
+                    f.call::<()>((level, msg))
+                })?;
             ginger.set("log", log)?;
         }
         let perf = self.lua.create_table()?;
@@ -252,11 +304,14 @@ impl Vm {
                 let t = lua.create_table()?;
                 t.set("fps", 1000.0 / sh.gov.ewma().max(0.001) as f64)?;
                 t.set("frame_ms", sh.gov.ewma() as f64)?;
-                t.set("p95_ms", sh.gov.p95() as f64)?;
+                t.set("p95_ms", sh.gov.p95_cached() as f64)?;
                 t.set("resolution_scale", out.resolution_scale as f64)?;
                 t.set("fps_cap", out.fps_cap)?;
                 t.set("quality_tier", out.quality_tier)?;
                 t.set("tasks", sh.sched.len())?;
+                t.set("errors", sh.errors)?;
+                t.set("compiles", sh.compiles)?;
+                t.set("budget_ms", sh.budget_ms)?;
                 Ok(t)
             })?;
             ginger.set("stats", stats)?;
@@ -295,16 +350,82 @@ impl Vm {
         Ok(env)
     }
 
+    /// Compile once, cache by (id, source hash), then load the bytecode.
+    fn compile_cached(&mut self, key: &str, source: &str) -> mlua::Result<Vec<u8>> {
+        let hash = fnv1a(source.as_bytes());
+        if let Some((cached_hash, bytecode)) = self.compiled.get(key) {
+            if *cached_hash == hash {
+                return Ok(bytecode.clone());
+            }
+        }
+        let bytecode = mlua::Compiler::new()
+            .set_optimization_level(2)
+            .set_debug_level(1)
+            .compile(source)?;
+        if !self.compiled.contains_key(key) {
+            while self.compiled.len() >= BYTECODE_CACHE_MAX {
+                match self.compiled_order.pop_front() {
+                    Some(old) => {
+                        self.compiled.remove(&old);
+                    }
+                    None => break,
+                }
+            }
+            self.compiled_order.push_back(key.to_string());
+        }
+        self.compiled
+            .insert(key.to_string(), (hash, bytecode.clone()));
+        self.compiles += 1;
+        self.shared.borrow_mut().compiles = self.compiles;
+        Ok(bytecode)
+    }
+
+    fn arm_budget(&self, ms: f64) {
+        let now = self.budget_epoch.elapsed().as_nanos() as u64;
+        let add = (ms.max(0.0) * 1_000_000.0) as u64;
+        self.budget_deadline
+            .store(now.saturating_add(add).max(1), Ordering::Relaxed);
+    }
+
+    fn disarm_budget(&self) {
+        self.budget_deadline.store(0, Ordering::Relaxed);
+    }
+
     fn execute(&mut self, id: &str, name: &str, source: &str) -> mlua::Result<()> {
         let env = self.module_env(id, name)?;
-        self.shared.borrow_mut().current_tag = Some(id.to_string());
-        let result = self.lua.load(source).set_name(format!("={id}")).set_environment(env).exec();
-        self.shared.borrow_mut().current_tag = None;
-        match &result {
-            Ok(()) => self.shared.borrow_mut().log.push(Level::Info, &format!("module '{id}' loaded")),
+        let bytecode = match self.compile_cached(id, source) {
+            Ok(b) => b,
             Err(e) => {
                 self.shared.borrow_mut().errors += 1;
-                self.shared.borrow_mut().log.push(Level::Error, &format!("module '{id}': {e}"));
+                self.shared
+                    .borrow_mut()
+                    .log
+                    .push(Level::Error, &format!("module '{id}': {e}"));
+                return Err(e);
+            }
+        };
+        self.shared.borrow_mut().current_tag = Some(id.to_string());
+        self.arm_budget(LOAD_BUDGET_MS);
+        let result = self
+            .lua
+            .load(bytecode)
+            .set_name(format!("={id}"))
+            .set_environment(env)
+            .exec();
+        self.disarm_budget();
+        self.shared.borrow_mut().current_tag = None;
+        match &result {
+            Ok(()) => self
+                .shared
+                .borrow_mut()
+                .log
+                .push(Level::Info, &format!("module '{id}' loaded")),
+            Err(e) => {
+                self.shared.borrow_mut().errors += 1;
+                self.shared
+                    .borrow_mut()
+                    .log
+                    .push(Level::Error, &format!("module '{id}': {e}"));
             }
         }
         result
@@ -328,7 +449,10 @@ impl Vm {
 
     pub fn enable_module(&mut self, id: &str) {
         let Some(module) = self.reg.get(id) else {
-            self.shared.borrow_mut().log.push(Level::Warn, &format!("unknown module '{id}'"));
+            self.shared
+                .borrow_mut()
+                .log
+                .push(Level::Warn, &format!("unknown module '{id}'"));
             return;
         };
         let (source, name) = (module.source.clone(), module.manifest.name.clone());
@@ -361,22 +485,44 @@ impl Vm {
             let _ = self.lua.remove_registry_value(cb.key);
         }
         self.shared.borrow_mut().modules_enabled = self.reg.enabled_count() as u32;
-        self.shared.borrow_mut().log.push(Level::Info, &format!("module '{id}' disabled"));
+        self.shared
+            .borrow_mut()
+            .log
+            .push(Level::Info, &format!("module '{id}' disabled"));
     }
 
     pub fn run_script(&mut self, name: &str, source: &str) -> Result<(), String> {
-        let env = self.module_env("__adhoc", name).map_err(|e| e.to_string())?;
+        let env = self
+            .module_env("__adhoc", name)
+            .map_err(|e| e.to_string())?;
+        let key = format!("__adhoc:{name}");
+        let bytecode = self
+            .compile_cached(&key, source)
+            .map_err(|e| e.to_string())?;
         self.shared.borrow_mut().current_tag = Some("__adhoc".to_string());
-        let res = self.lua.load(source).set_name(format!("={name}")).set_environment(env).exec();
+        self.arm_budget(LOAD_BUDGET_MS);
+        let res = self
+            .lua
+            .load(bytecode)
+            .set_name(format!("={name}"))
+            .set_environment(env)
+            .exec();
+        self.disarm_budget();
         self.shared.borrow_mut().current_tag = None;
         match res {
             Ok(()) => {
-                self.shared.borrow_mut().log.push(Level::Info, &format!("ran '{name}'"));
+                self.shared
+                    .borrow_mut()
+                    .log
+                    .push(Level::Info, &format!("ran '{name}'"));
                 Ok(())
             }
             Err(e) => {
                 self.shared.borrow_mut().errors += 1;
-                self.shared.borrow_mut().log.push(Level::Error, &format!("script '{name}': {e}"));
+                self.shared
+                    .borrow_mut()
+                    .log
+                    .push(Level::Error, &format!("script '{name}': {e}"));
                 Err(e.to_string())
             }
         }
@@ -394,17 +540,32 @@ impl Vm {
         for cb in cbs {
             let _ = self.lua.remove_registry_value(cb.key);
         }
-        let enabled: Vec<(String, String, String)> =
-            self.reg.enabled().map(|m| (m.manifest.id.clone(), m.manifest.name.clone(), m.source.clone())).collect();
+        let enabled: Vec<(String, String, String)> = self
+            .reg
+            .enabled()
+            .map(|m| {
+                (
+                    m.manifest.id.clone(),
+                    m.manifest.name.clone(),
+                    m.source.clone(),
+                )
+            })
+            .collect();
         for (id, name, src) in enabled {
             let _ = self.execute(&id, &name, &src);
         }
-        self.shared.borrow_mut().log.push(Level::Info, "reloaded modules");
+        self.shared
+            .borrow_mut()
+            .log
+            .push(Level::Info, "reloaded modules");
     }
 
     pub fn set_target_fps(&mut self, fps: u32) {
         self.settings.target_fps = fps.clamp(30, 240);
-        self.shared.borrow_mut().gov.set_target_fps(self.settings.target_fps);
+        self.shared
+            .borrow_mut()
+            .gov
+            .set_target_fps(self.settings.target_fps);
     }
 
     fn apply_local(&mut self, key: &str, value: f64) {
@@ -425,6 +586,10 @@ impl Vm {
             "budget_ms" => self.settings.budget_ms = value.clamp(0.5, 16.0),
             "thermal_guard" => self.settings.thermal_guard = value != 0.0,
             "shaders" => self.settings.shaders = value != 0.0,
+            "bloom" => self.settings.bloom = value != 0.0,
+            "ssao" => self.settings.ssao = value != 0.0,
+            "sharpen" => self.settings.sharpen = value != 0.0,
+            "fxaa" => self.settings.fxaa = value != 0.0,
             "adaptive_scale" => self.settings.adaptive_scale = value != 0.0,
             "unlock_fps" => self.settings.unlock_fps = value != 0.0,
             _ => {}
@@ -434,6 +599,7 @@ impl Vm {
     pub fn apply_setting(&mut self, key: &str, value: f64) {
         self.apply_local(key, value);
         let mut sh = self.shared.borrow_mut();
+        sh.budget_ms = self.settings.budget_ms;
         sh.knobs.insert(key.to_string(), value);
         sh.pending_quality.push((key.to_string(), value));
     }
@@ -446,12 +612,23 @@ impl Vm {
             }
             self.frame_hist.push_back(frame_ms as f32);
         }
-        let thermal = if self.settings.thermal_guard { thermal } else { 0 };
-        self.shared.borrow_mut().gov.report_frame(frame_ms as f32, thermal);
+        let thermal = if self.settings.thermal_guard {
+            thermal
+        } else {
+            0
+        };
+        self.shared
+            .borrow_mut()
+            .gov
+            .report_frame(frame_ms as f32, thermal);
     }
 
     pub fn set_thermal(&mut self, thermal: i32) {
-        let thermal = if self.settings.thermal_guard { thermal } else { 0 };
+        let thermal = if self.settings.thermal_guard {
+            thermal
+        } else {
+            0
+        };
         self.shared.borrow_mut().gov.set_thermal(thermal);
     }
 
@@ -491,7 +668,10 @@ impl Vm {
                     let ok = self.shared.borrow().host.inject_payload(&path);
                     self.shared.borrow_mut().log.push(
                         if ok { Level::Info } else { Level::Warn },
-                        &format!("inject payload '{path}': {}", if ok { "ok" } else { "unavailable" }),
+                        &format!(
+                            "inject payload '{path}': {}",
+                            if ok { "ok" } else { "unavailable" }
+                        ),
                     );
                 }
                 Command::ClearLog => {
@@ -506,6 +686,7 @@ impl Vm {
         let budget = self.settings.budget_ms;
         let start = Instant::now();
         let mut ran = 0u32;
+        self.arm_budget(budget);
         loop {
             let task = self.shared.borrow_mut().sched.pop_due();
             let Some(task) = task else { break };
@@ -536,11 +717,15 @@ impl Vm {
                 }
                 Err(e) => {
                     self.shared.borrow_mut().errors += 1;
-                    self.shared.borrow_mut().log.push(Level::Error, &format!("task: {e}"));
+                    self.shared
+                        .borrow_mut()
+                        .log
+                        .push(Level::Error, &format!("task: {e}"));
                     let _ = self.lua.remove_registry_value(task.key);
                 }
             }
         }
+        self.disarm_budget();
         ran
     }
 
@@ -549,15 +734,25 @@ impl Vm {
             let sh = self.shared.borrow();
             sh.tick_cbs
                 .iter()
-                .filter_map(|c| self.lua.registry_value::<Function>(&c.key).ok().map(|f| (f, c.tag.clone())))
+                .filter_map(|c| {
+                    self.lua
+                        .registry_value::<Function>(&c.key)
+                        .ok()
+                        .map(|f| (f, c.tag.clone()))
+                })
                 .collect()
         };
         for (f, tag) in cbs {
             self.shared.borrow_mut().current_tag = tag;
+            self.arm_budget(self.settings.budget_ms);
             if let Err(e) = f.call::<()>(dt) {
                 self.shared.borrow_mut().errors += 1;
-                self.shared.borrow_mut().log.push(Level::Error, &format!("on_tick: {e}"));
+                self.shared
+                    .borrow_mut()
+                    .log
+                    .push(Level::Error, &format!("on_tick: {e}"));
             }
+            self.disarm_budget();
             self.shared.borrow_mut().current_tag = None;
         }
     }
@@ -570,7 +765,8 @@ impl Vm {
 
         // Apply knobs set from Luau (or JNI) before stepping the governor, so a
         // `ginger.perf.set` this tick is visible to the controller this tick.
-        let pending: Vec<(String, f64)> = std::mem::take(&mut self.shared.borrow_mut().pending_quality);
+        let pending: Vec<(String, f64)> =
+            std::mem::take(&mut self.shared.borrow_mut().pending_quality);
         let host = self.shared.borrow().host;
         for (k, v) in pending {
             self.apply_local(&k, v);
@@ -580,12 +776,21 @@ impl Vm {
         let mut out = self.shared.borrow_mut().gov.step();
         if self.settings.quality_lock {
             out.quality_tier = self.settings.quality_tier.min(3);
-            self.shared.borrow_mut().gov.set_output_quality(out.quality_tier);
+            self.shared
+                .borrow_mut()
+                .gov
+                .set_output_quality(out.quality_tier);
         }
         if self.settings.adaptive_scale {
-            self.shared.borrow_mut().knobs.insert("render_scale".into(), out.resolution_scale as f64);
+            self.shared
+                .borrow_mut()
+                .knobs
+                .insert("render_scale".into(), out.resolution_scale as f64);
         } else {
-            self.shared.borrow_mut().gov.set_scale(self.settings.render_scale);
+            self.shared
+                .borrow_mut()
+                .gov
+                .set_scale(self.settings.render_scale);
             out.resolution_scale = self.settings.render_scale;
         }
         host.apply_quality("render_scale", out.resolution_scale as f64);
@@ -608,7 +813,7 @@ impl Vm {
             ticks: self.ticks,
             frames: self.frames,
             frame_ms: sh.gov.ewma() as f64,
-            p95_ms: sh.gov.p95() as f64,
+            p95_ms: sh.gov.p95_cached() as f64,
             fps: 1000.0 / sh.gov.ewma().max(0.001) as f64,
             resolution_scale: out.resolution_scale,
             fps_cap: out.fps_cap,
@@ -616,6 +821,7 @@ impl Vm {
             thermal: sh.gov.thermal(),
             modules_enabled: sh.modules_enabled,
             errors: sh.errors,
+            compiles: self.compiles,
             budget_ms: self.settings.budget_ms,
         }
     }
@@ -632,6 +838,19 @@ impl Vm {
         self.started.elapsed().as_secs_f64()
     }
 }
+
+/// FNV-1a 64-bit; used only to detect edited module sources.
+fn fnv1a(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in bytes {
+        h ^= *b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
+const LOAD_BUDGET_MS: f64 = 100.0;
+const BYTECODE_CACHE_MAX: usize = 256;
 
 #[cfg(test)]
 mod tests {
@@ -664,7 +883,7 @@ mod tests {
         assert!(v.stats().tasks >= 1);
         // tick under 0.5s: task should still be pending
         v.tick(0.1);
-        assert!(v.shared.borrow().knobs.get("waited").is_none());
+        assert!(!v.shared.borrow().knobs.contains_key("waited"));
         v.tick(0.5);
         assert_eq!(v.shared.borrow().knobs.get("waited").copied(), Some(1.0));
     }
@@ -719,14 +938,20 @@ mod tests {
     #[test]
     fn luau_perf_set_reaches_governor_and_stats() {
         let mut v = vm();
-        v.run_script("cap", "ginger.perf.set('fps_cap', 144)").unwrap();
+        v.run_script("cap", "ginger.perf.set('fps_cap', 144)")
+            .unwrap();
         v.tick(1.0 / 60.0);
         assert_eq!(v.stats().fps_cap, 144);
 
-        v.run_script("scale", "ginger.perf.set('render_scale', 0.62)").unwrap();
+        v.run_script("scale", "ginger.perf.set('render_scale', 0.62)")
+            .unwrap();
         v.tick(1.0 / 60.0);
         let s = v.stats();
-        assert!((s.resolution_scale - 0.62).abs() < 0.02, "scale was {}", s.resolution_scale);
+        assert!(
+            (s.resolution_scale - 0.62).abs() < 0.02,
+            "scale was {}",
+            s.resolution_scale
+        );
     }
 
     #[test]
@@ -752,6 +977,83 @@ mod tests {
             v.report_frame(16.0, 3);
             v.tick(1.0 / 60.0);
         }
-        assert!(v.stats().resolution_scale > 0.9, "scale {}", v.stats().resolution_scale);
+        assert!(
+            v.stats().resolution_scale > 0.9,
+            "scale {}",
+            v.stats().resolution_scale
+        );
+    }
+
+    #[test]
+    fn bytecode_is_compiled_once_per_source() {
+        let mut v = vm();
+        v.run_script("same", "x = 1").unwrap();
+        let first = v.stats().compiles;
+        assert!(first >= 1);
+        v.run_script("same", "x = 1").unwrap();
+        assert_eq!(
+            v.stats().compiles,
+            first,
+            "unchanged source must hit the cache"
+        );
+        v.run_script("same", "x = 2").unwrap();
+        assert_eq!(
+            v.stats().compiles,
+            first + 1,
+            "edited source must recompile"
+        );
+    }
+
+    #[test]
+    fn execution_budget_stops_a_runaway_task() {
+        let mut v = vm();
+        v.apply_setting("budget_ms", 1.0);
+        v.run_script("spin", "task.spawn(function() while true do end end)")
+            .unwrap();
+        let start = std::time::Instant::now();
+        v.tick(1.0 / 60.0);
+        assert!(
+            start.elapsed().as_secs_f64() < 3.0,
+            "tick did not return promptly"
+        );
+        assert!(
+            v.stats().errors >= 1,
+            "runaway task should be reported as an error"
+        );
+    }
+
+    #[test]
+    fn execution_budget_stops_a_runaway_load() {
+        let mut v = vm();
+        let start = std::time::Instant::now();
+        let res = v.run_script("spin-load", "while true do end");
+        assert!(res.is_err(), "load should be aborted");
+        assert!(start.elapsed().as_secs_f64() < 3.0);
+        assert!(v.stats().errors >= 1);
+    }
+
+    #[test]
+    fn shader_toggles_reach_settings_and_stats() {
+        let mut v = vm();
+        v.apply_setting("bloom", 0.0);
+        v.apply_setting("ssao", 0.0);
+        v.apply_setting("sharpen", 1.0);
+        v.apply_setting("fxaa", 0.0);
+        assert!(!v.settings.bloom);
+        assert!(!v.settings.ssao);
+        assert!(v.settings.sharpen);
+        assert!(!v.settings.fxaa);
+        v.run_script("read", "assert(ginger.stats().budget_ms > 0)")
+            .unwrap();
+    }
+
+    #[test]
+    fn bytecode_cache_is_bounded() {
+        let mut v = vm();
+        for i in 0..(BYTECODE_CACHE_MAX + 20) {
+            v.run_script(&format!("s{i}"), "x = 1").unwrap();
+        }
+        assert!(v.compiled.len() <= BYTECODE_CACHE_MAX);
+        assert!(v.compiled_order.len() <= BYTECODE_CACHE_MAX);
     }
 }

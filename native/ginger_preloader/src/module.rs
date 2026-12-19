@@ -42,7 +42,11 @@ impl ModuleManifest {
         if self.id.is_empty() {
             return Err("module id is empty".into());
         }
-        if !self.id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.') {
+        if !self
+            .id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.')
+        {
             return Err(format!("module id '{}' has illegal characters", self.id));
         }
         if self.name.is_empty() {
@@ -65,7 +69,9 @@ pub struct Registry {
 
 impl Registry {
     pub fn new() -> Self {
-        Self { modules: Vec::new() }
+        Self {
+            modules: Vec::new(),
+        }
     }
 
     pub fn insert(&mut self, manifest: ModuleManifest, source: String) -> Result<(), String> {
@@ -74,7 +80,11 @@ impl Registry {
             return Err(format!("module '{}' already registered", manifest.id));
         }
         let enabled = manifest.default_enabled;
-        self.modules.push(Module { manifest, source, enabled });
+        self.modules.push(Module {
+            manifest,
+            source,
+            enabled,
+        });
         Ok(())
     }
 

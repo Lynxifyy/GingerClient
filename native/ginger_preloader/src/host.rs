@@ -21,7 +21,12 @@ pub struct HostOps {
 
 impl Default for HostOps {
     fn default() -> Self {
-        Self { user: std::ptr::null_mut(), apply_quality: None, log: None, inject_payload: None }
+        Self {
+            user: std::ptr::null_mut(),
+            apply_quality: None,
+            log: None,
+            inject_payload: None,
+        }
     }
 }
 

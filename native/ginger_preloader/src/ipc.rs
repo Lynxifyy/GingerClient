@@ -27,7 +27,9 @@ pub struct Queue {
 
 impl Queue {
     pub fn new() -> Self {
-        Self { inner: Arc::new(Mutex::new(VecDeque::new())) }
+        Self {
+            inner: Arc::new(Mutex::new(VecDeque::new())),
+        }
     }
 
     pub fn post(&self, cmd: Command) {
@@ -68,7 +70,10 @@ mod tests {
             let q = q.clone();
             handles.push(thread::spawn(move || {
                 for j in 0..100 {
-                    q.post(Command::ApplySetting { key: format!("k{i}-{j}"), value: j as f64 });
+                    q.post(Command::ApplySetting {
+                        key: format!("k{i}-{j}"),
+                        value: j as f64,
+                    });
                 }
             }));
         }
