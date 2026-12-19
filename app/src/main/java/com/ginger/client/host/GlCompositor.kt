@@ -52,7 +52,11 @@ internal class GlCompositor {
         running = true
         val ready = CountDownLatch(1)
         thread = Thread({ loop(ready) }, "ginger-gl").apply { isDaemon = true; start() }
-        if (!ready.await(6, TimeUnit.SECONDS)) { running = false; return null }
+        if (!ready.await(6, TimeUnit.SECONDS)) {
+            running = false
+            thread?.interrupt()
+            return null
+        }
         return texture?.let { Surface(it) }
     }
 
