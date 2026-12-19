@@ -7,10 +7,11 @@ import java.io.File
 /**
  * A class loader that sees Ginger's bridge class and Roblox's dex.
  *
- * Normal classes are parent-first, so Roblox can use the AndroidX/runtime
- * classes Ginger already has. The bridge class is child-first: System.load
- * records the loader of its caller, and the caller must be this loader or
- * JNI_OnLoad's FindClass cannot see Roblox's classes.
+ * Android framework and Ginger classes are parent-first. Everything else is
+ * child-first: Roblox ships its own R8-obfuscated Kotlin, AndroidX and Google
+ * runtime classes, and their internal names do not match Ginger's copies.
+ * The bridge class is child-first because System.load records the loader of
+ * its caller; JNI_OnLoad's FindClass must see Roblox's dex.
  */
 object RobloxClassLoader {
     private const val BRIDGE = "com.ginger.client.host.inproc.RobloxLoaderBridge"
@@ -25,16 +26,20 @@ object RobloxClassLoader {
         private val bridgeName: String,
     ) : DexClassLoader(dexPath, optimizedDirectory, librarySearchPath, parent) {
         override fun loadClass(name: String, resolve: Boolean): Class<*> {
-            // Roblox ships its own Kotlin runtime. Parent-first resolves
-            // kotlin.text.StringsKt to Ginger's newer stdlib, whose internal
-            // method names differ, producing NoSuchMethodError during
-            // RobloxApplication.onCreate. Load Roblox's copy first.
-            if (name == bridgeName || name.startsWith("kotlin.") || name.startsWith("kotlinx.")) {
+            if (name == bridgeName || childFirst(name)) {
                 findLoadedClass(name)?.let { return it }
                 runCatching { findClass(name) }.getOrNull()?.let { return it }
             }
             return super.loadClass(name, resolve)
         }
+
+        private fun childFirst(name: String): Boolean =
+            !name.startsWith("java.") &&
+                !name.startsWith("javax.") &&
+                !name.startsWith("android.") &&
+                !name.startsWith("dalvik.") &&
+                !name.startsWith("com.android.") &&
+                !name.startsWith("com.ginger.client.")
     }
 
     fun create(context: Context, pkg: RobloxPackage, libDir: File?): Result {

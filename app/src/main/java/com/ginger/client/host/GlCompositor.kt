@@ -84,7 +84,9 @@ internal class GlCompositor {
             uExternal = GLES30.glGetUniformLocation(externalProgram, "uTex")
             uScene = GLES30.glGetUniformLocation(postProgram, "uScene")
             uTexel = GLES30.glGetUniformLocation(postProgram, "uTexel")
-            GLES30.glGenVertexArrays(1, intArrayOf(vao), 0)
+            val vaoHandle = IntArray(1)
+            GLES30.glGenVertexArrays(1, vaoHandle, 0)
+            vao = vaoHandle[0]
             createFbo(displaySizeW, displaySizeH)
             ready.countDown()
             while (running) {
@@ -106,7 +108,9 @@ internal class GlCompositor {
             }
         } catch (_: Throwable) {
             ready.countDown()
+            running = false
         } finally {
+            running = false
             texture?.release()
             texture = null
             destroyWindow()

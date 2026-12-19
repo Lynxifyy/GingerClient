@@ -243,6 +243,7 @@ class RobloxGuestActivity : Activity() {
             log("$name: $text", pct)
             Toast.makeText(this, "$name: $text", Toast.LENGTH_LONG).show()
             if (name == "C6" && text.startsWith("frame captured")) {
+                runCatching { File(filesDir, "inproc-stage.txt").delete() }
                 pct = 1f
                 progress.progress = 100
                 percent.text = "100%"
@@ -256,7 +257,7 @@ class RobloxGuestActivity : Activity() {
     private fun fail(reason: String) {
         failed = true
         Log.e("GingerRoblox", "launch failed: $reason")
-        stage("FAILED: $reason")
+        runCatching { File(filesDir, "inproc-stage.txt").delete() }
         main.post {
             if (::title.isInitialized) title.text = "Launch failed"
             if (::status.isInitialized) status.text = reason

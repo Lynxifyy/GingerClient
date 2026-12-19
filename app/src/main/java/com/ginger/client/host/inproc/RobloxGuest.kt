@@ -74,11 +74,10 @@ class RobloxGuest(
         val loader = prepared.loader ?: error("C3 did not create the combined Roblox class loader")
         val resources = RobloxResources.create(host, pkg)
         val kotlin = runCatching { Class.forName("kotlin.text.StringsKt", false, loader) }.getOrNull()
-        onStep("C5: Kotlin stdlib ${kotlin?.protectionDomain?.codeSource?.location ?: "not resolved"}")
+        onStep("C5: Kotlin stdlib ${if (kotlin != null) "resolved" else "not resolved"}")
         val guestContext = RobloxContext(host, loader, resources.resources, resources.appInfo)
         onStep("C5: presenting Roblox package identity")
         presentPackageIdentity(resources.appInfo)
-        onStep("C5: creating Roblox Application")
         val instr = instrumentation()
         val appClass = listOf(
             "com.roblox.client.RobloxApplication",
@@ -86,13 +85,14 @@ class RobloxGuest(
         ).firstNotNullOfOrNull { name -> runCatching { Class.forName(name, false, loader) }.getOrNull() }
             ?.asSubclass(Application::class.java)
             ?: Application::class.java
+        onStep("C3: mapping native dependencies")
+        val deps = RobloxNativeLoader.mapDependencies(prepared) { onStep(it) }
+        onGate("C3", "C3 passed: ${deps.mapped.size} helper libraries mapped; GameActivity loads libroblox.so")
+        onStep("C5: creating Roblox Application")
         val app = instr.newApplication(loader, appClass.name, guestContext)
         application = app
         guestContext.application = app
         app.onCreate()
-        onStep("C3: mapping native dependencies")
-        val deps = RobloxNativeLoader.mapDependencies(prepared) { onStep(it) }
-        onGate("C3", "C3 passed: ${deps.mapped.size} helper libraries mapped; GameActivity loads libroblox.so")
         onStep("C5: instantiating ${pkg.gameActivity ?: "game activity"}")
         val activityName = pkg.gameActivity ?: pkg.launcherActivity ?: error("Roblox has no game activity")
         val info = activityInfo(activityName, resources.appInfo)
