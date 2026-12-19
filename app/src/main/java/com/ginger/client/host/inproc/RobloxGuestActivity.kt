@@ -47,6 +47,7 @@ class RobloxGuestActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor { Thread(it, "ginger-guest-boot").apply { isDaemon = true } }
     private val time = SimpleDateFormat("HH:mm:ss", Locale.US)
+    private lateinit var title: TextView
     private lateinit var status: TextView
     private lateinit var detail: TextView
     private lateinit var percent: TextView
@@ -248,6 +249,7 @@ class RobloxGuestActivity : Activity() {
         failed = true
         stage("FAILED: $reason")
         main.post {
+            title.text = "Launch failed"
             status.text = reason
             detail.text = "Copy this log before closing"
             logPanel.visibility = View.VISIBLE
