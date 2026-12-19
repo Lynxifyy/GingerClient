@@ -55,30 +55,28 @@ class RobloxGuest(
     private var savedBoundProcess: Any? = null
     private var savedBoundAppInfo: Any? = null
     private var boundApplication: Any? = null
+    private var embedded = false
 
     fun attach(placeId: Long?) {
         if (Build.VERSION.SDK_INT >= 28) {
-            HiddenApiBypass.addHiddenApiExemptions(
-                "Landroid/app/Activity;",
-                "Landroid/app/ActivityThread;",
-                "Landroid/app/Instrumentation;",
-                "Landroid/app/Application;",
-                "Landroid/content/res/Resources;",
-                "Landroid/content/res/AssetManager;",
-            )
+            // Prefix-matching "Landroid/app/ActivityThread;" does NOT cover the inner class
+            // ActivityThread$AppBindData (processName/appInfo), so the identity swap silently
+            // did nothing. Exempt everything; this is a debug host.
+            runCatching { HiddenApiBypass.addHiddenApiExemptions("L") }
+                .onFailure { onStep("C5: hidden-API exemption failed (${it.summary()})") }
         }
         onStep("C5: reusing the loaded Roblox class loader")
         // The loader that ran JNI_OnLoad must be the loader that defines Roblox's
         // Java classes; a second DexClassLoader produces duplicate classes and
         // the native registrations point at the first copy.
         val loader = prepared.loader ?: error("C3 did not create the combined Roblox class loader")
-        val resources = RobloxResources.create(host, pkg)
+        val resources = guestStep("building Roblox resources") { RobloxResources.create(host, pkg) }
         val kotlin = runCatching { Class.forName("kotlin.text.StringsKt", false, loader) }.getOrNull()
         onStep("C5: Kotlin stdlib ${if (kotlin != null) "resolved" else "not resolved"}")
         val guestContext = RobloxContext(host, loader, resources.resources, resources.appInfo)
         onStep("C5: presenting Roblox package identity")
         presentPackageIdentity(resources.appInfo)
-        val instr = instrumentation()
+        val instr = guestStep("reading Instrumentation") { instrumentation() }
         val appClass = listOf(
             "com.roblox.client.RobloxApplication",
             "com.roblox.client.startup.RobloxApplication",
@@ -89,13 +87,14 @@ class RobloxGuest(
         val deps = RobloxNativeLoader.mapDependencies(prepared) { onStep(it) }
         onGate("C3", "C3 passed: ${deps.mapped.size} helper libraries mapped; GameActivity loads libroblox.so")
         onStep("C5: creating Roblox Application")
-        val app = instr.newApplication(loader, appClass.name, guestContext)
+        val app = guestStep("RobloxApplication.attach") { instr.newApplication(loader, appClass.name, guestContext) }
         application = app
         guestContext.application = app
-        app.onCreate()
+        guestStep("RobloxApplication.onCreate") { app.onCreate() }
         onStep("C5: instantiating ${pkg.gameActivity ?: "game activity"}")
         val activityName = pkg.gameActivity ?: pkg.launcherActivity ?: error("Roblox has no game activity")
-        val info = activityInfo(activityName, resources.appInfo)
+        val info = guestStep("reading ActivityInfo") { activityInfo(activityName, resources.appInfo) }
+        describeActivity(activityName, loader, info, resources.resources)
         val intent = Intent(Intent.ACTION_MAIN).apply {
             setClassName(RobloxPackage.PACKAGE, activityName)
             addCategory(Intent.CATEGORY_LAUNCHER)
@@ -105,31 +104,76 @@ class RobloxGuest(
                 putExtra("com.roblox.client.startup.PlaceId", placeId)
             }
         }
-        val activity = instr.newActivity(loader, activityName, intent)
+        val activity = guestStep("Instrumentation.newActivity($activityName)") { instr.newActivity(loader, activityName, intent) }
         val token = host.window.attributes.token ?: Binder()
-        attachActivity(activity, guestContext, instr, token, app, intent, info)
+        guestStep("Activity.attach") { attachActivity(activity, guestContext, instr, token, app, intent, info) }
         target = activity
+        // ActivityThread.performLaunchActivity calls setTheme() right after attach and
+        // before onCreate. Without it the activity runs on the default theme, and any
+        // AppCompat/Material base class throws "You need to use a Theme.AppCompat theme"
+        // from inside onCreate. That exception reaches us wrapped in an
+        // InvocationTargetException whose message is null, i.e. "C5 failed: null".
+        val themeRes = info.themeResource
+        if (themeRes != 0) activity.setTheme(themeRes)
+        onStep("C5: theme 0x${Integer.toHexString(themeRes)} applied")
         onGate("C5", "attached $activityName")
         onStep("C5: GameActivity onCreate (loads libroblox.so)")
-        lifecycle(activity, "onCreate", null)
+        guestStep("$activityName.onCreate") { drive(activity, "performCreate", "onCreate") }
         onStep("C5: onStart/onResume")
-        lifecycle(activity, "onStart")
-        lifecycle(activity, "onResume")
+        guestStep("$activityName.onStart") { drive(activity, "performStart", "onStart") }
+        guestStep("$activityName.onResume") { drive(activity, "performResume", "onResume") }
         val decor = activity.window?.decorView
         if (decor == null) {
             onGate("C6", "failed: target activity created no window")
             return
         }
         targetDecor = decor
-        val wm = activity.windowManager
         val lp = activity.window.attributes
         lp.width = WindowManager.LayoutParams.MATCH_PARENT
         lp.height = WindowManager.LayoutParams.MATCH_PARENT
         lp.token = token
         lp.packageName = RobloxPackage.PACKAGE
-        wm.addView(decor, lp)
-        onGate("C5", "window attached to ${activityName}")
+        showDecor(activity, decor, lp)
         probeFrame(decor)
+    }
+
+    /** Log what the activity is going to run on, so a theme/superclass mismatch is visible before onCreate. */
+    private fun describeActivity(name: String, loader: ClassLoader, info: ActivityInfo, res: android.content.res.Resources) {
+        runCatching {
+            val chain = mutableListOf<String>()
+            var c: Class<*>? = Class.forName(name, false, loader)
+            while (c != null && chain.size < 8) { chain += c.name.substringAfterLast('.'); c = c.superclass }
+            onStep("C5: class chain ${chain.joinToString(" > ")}")
+            if (chain.any { it.contains("AppCompat") }) onStep("C5: AppCompat base class: theme must be an AppCompat theme")
+        }
+        val themeRes = info.themeResource
+        val themeName = runCatching { res.getResourceName(themeRes) }.getOrNull()
+        onStep("C5: activity theme ${if (themeRes == 0) "NONE (0)" else "0x${Integer.toHexString(themeRes)} ${themeName ?: "(unresolvable in guest resources)"}"}")
+    }
+
+    /**
+     * Put the target's decor on screen. Preferred path is a real window on the host's
+     * token. Two application windows on one token are rejected on some builds
+     * (BadTokenException), so fall back to embedding the decor view inside the host's
+     * content view, which needs no window at all.
+     */
+    private fun showDecor(activity: Activity, decor: View, lp: WindowManager.LayoutParams) {
+        val viaWindow = runCatching { activity.windowManager.addView(decor, lp) }
+        if (viaWindow.isSuccess) {
+            onGate("C5", "window attached to ${activity.javaClass.name}")
+            return
+        }
+        onStep("C5: addView refused (${viaWindow.exceptionOrNull()?.summary()}); embedding decor in host view")
+        (decor.parent as? ViewGroup)?.removeView(decor)
+        val root = host.findViewById<ViewGroup>(android.R.id.content)
+        if (root == null) {
+            onGate("C6", "failed: no host content view to embed ${activity.javaClass.simpleName}")
+            return
+        }
+        decor.visibility = View.VISIBLE
+        root.addView(decor, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        embedded = true
+        onGate("C5", "decor embedded in host view (no second window)")
     }
 
     /**
@@ -307,6 +351,34 @@ class RobloxGuest(
         return null
     }
 
+    /**
+     * Drive the activity the way ActivityThread does: through Activity.performCreate /
+     * performStart / performResume. Those dispatch ActivityLifecycleCallbacks to the
+     * Roblox Application (its native layer registers one), restore state, and
+     * dispatch fragments. Calling onCreate() directly skipped all of that. Falls
+     * back to the bare callback if the hidden method is missing on this release.
+     */
+    private fun drive(activity: Activity, performName: String, callbackName: String) {
+        val method = Activity::class.java.declaredMethods
+            .filter { it.name == performName }
+            .minByOrNull { it.parameterCount }
+        if (method == null) {
+            onStep("C5: Activity.$performName unavailable, calling $callbackName directly")
+            lifecycle(activity, callbackName, *(if (callbackName == "onCreate") arrayOf<Any?>(null) else emptyArray<Any?>()))
+            return
+        }
+        method.isAccessible = true
+        val args = method.parameterTypes.map { type ->
+            when (type) {
+                Boolean::class.javaPrimitiveType -> false
+                Int::class.javaPrimitiveType -> 0
+                String::class.java -> "ginger"
+                else -> null
+            }
+        }.toTypedArray()
+        method.invoke(activity, *args)
+    }
+
     private fun lifecycle(activity: Activity, name: String, vararg args: Any?) {
         val types = args.map { arg ->
             when (arg) {
@@ -332,8 +404,12 @@ class RobloxGuest(
 
     fun destroy() {
         runCatching {
-            targetDecor?.let { target?.windowManager?.removeView(it) }
+            targetDecor?.let { decor ->
+                if (embedded) (decor.parent as? ViewGroup)?.removeView(decor)
+                else target?.windowManager?.removeView(decor)
+            }
         }
+        embedded = false
         runCatching {
             target?.let {
                 lifecycle(it, "onPause")

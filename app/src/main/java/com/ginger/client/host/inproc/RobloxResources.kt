@@ -23,11 +23,7 @@ object RobloxResources {
 
     fun create(context: Context, pkg: RobloxPackage): Result {
         if (Build.VERSION.SDK_INT >= 28) {
-            HiddenApiBypass.addHiddenApiExemptions(
-                "Landroid/content/res/AssetManager;",
-                "Landroid/content/res/Resources;",
-                "Landroid/content/res/ResourcesImpl;",
-            )
+            runCatching { HiddenApiBypass.addHiddenApiExemptions("L") }
         }
         val pm = context.packageManager
         val appInfo = if (Build.VERSION.SDK_INT >= 33) {
@@ -36,9 +32,19 @@ object RobloxResources {
             @Suppress("DEPRECATION")
             pm.getApplicationInfo(RobloxPackage.PACKAGE, PackageManager.GET_META_DATA)
         }
+        // Preferred: let the system build Roblox's Resources. It knows about every split
+        // (density/language/ABI), applies the right configuration, and keeps the object
+        // in sync with display changes. Hand-built AssetManagers miss all of that.
+        val system = runCatching { pm.getResourcesForApplication(appInfo) }.getOrNull()
+        if (system != null) {
+            return Result(system, system.assets, appInfo, emptyList())
+        }
         val assets = AssetManager::class.java.getDeclaredConstructor().newInstance()
         val add = AssetManager::class.java.getDeclaredMethod("addAssetPath", String::class.java).apply { isAccessible = true }
         val cookies = pkg.apks.map { apk -> (add.invoke(assets, apk.absolutePath) as? Int) ?: 0 }
+        // addAssetPath returns 0 when the APK could not be opened. Fail loudly here
+        // instead of letting Roblox crash later on a missing resource id.
+        check(cookies.firstOrNull()?.let { it != 0 } == true) { "AssetManager could not open ${pkg.baseApk}" }
         val metrics = DisplayMetrics().also { it.setTo(context.resources.displayMetrics) }
         val config = Configuration(context.resources.configuration)
         val ctor = Resources::class.java.getDeclaredConstructor(

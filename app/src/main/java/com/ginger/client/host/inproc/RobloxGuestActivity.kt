@@ -3,6 +3,7 @@ package com.ginger.client.host.inproc
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.graphics.Color
 import android.graphics.drawable.ClipDrawable
 import android.graphics.drawable.Drawable
@@ -61,14 +62,19 @@ class RobloxGuestActivity : Activity() {
     private var guest: RobloxGuest? = null
     private var pct = 0f
     private var failed = false
+    private var placeId: Long? = null
+    private var fallbackLeft = 0
+    private var fallbackCancelled = false
+    private lateinit var stayButton: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         applyImmersive()
         setContentView(buildContent())
-        val placeId = intent.getLongExtra(EXTRA_PLACE_ID, -1L).takeIf { it > 0 }
-        io.execute { boot(placeId) }
+        placeId = intent.getLongExtra(EXTRA_PLACE_ID, -1L).takeIf { it > 0 }
+        val place = placeId
+        io.execute { boot(place) }
     }
 
     private fun buildContent(): View {
@@ -180,6 +186,7 @@ class RobloxGuestActivity : Activity() {
         actions.addView(Button(this).apply {
             setText("Copy log")
             setOnClickListener {
+                cancelFallback(null)
                 val clipboard = getSystemService(android.content.ClipboardManager::class.java)
                 clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("Ginger launch log", logView.text))
                 Toast.makeText(this@RobloxGuestActivity, "Launch log copied", Toast.LENGTH_SHORT).show()
@@ -187,8 +194,18 @@ class RobloxGuestActivity : Activity() {
         })
         actions.addView(Button(this).apply {
             setText("Logcat")
-            setOnClickListener { appendLogcat() }
+            setOnClickListener { cancelFallback(null); appendLogcat() }
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(8) })
+        actions.addView(Button(this).apply {
+            setText("Open Roblox")
+            setOnClickListener { openRobloxNormally() }
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(8) })
+        stayButton = Button(this).apply {
+            setText("Stay")
+            visibility = View.GONE
+            setOnClickListener { cancelFallback("Auto-open cancelled") }
+        }
+        actions.addView(stayButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(8) })
         actions.addView(Button(this).apply {
             setText("Stop")
             setOnClickListener { finish() }
@@ -219,7 +236,7 @@ class RobloxGuestActivity : Activity() {
                 onGate = { name, text -> showGate(name, text) },
             )
             guest = g
-            runCatching { g.attach(placeId) }.onFailure { fail("C5 failed: ${it.message}") }
+            runCatching { g.attach(placeId) }.onFailure { fail("C5 failed: ${it.summary()}", it) }
         }
     }
 
@@ -254,10 +271,21 @@ class RobloxGuestActivity : Activity() {
         }
     }
 
-    private fun fail(reason: String) {
+    private fun fail(reason: String, error: Throwable? = null) {
         failed = true
-        Log.e("GingerRoblox", "launch failed: $reason")
+        val trace = error?.fullReport()
+        Log.e("GingerRoblox", "launch failed: $reason", error?.unwrapped())
         runCatching { File(filesDir, "inproc-stage.txt").delete() }
+        runCatching {
+            File(filesDir, "last-launch-error.txt").writeText(
+                buildString {
+                    appendLine("GingerClient in-process launch failed ${time.format(Date())}")
+                    appendLine("Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) ${Build.MANUFACTURER} ${Build.MODEL}")
+                    appendLine(reason)
+                    if (trace != null) appendLine(trace)
+                },
+            )
+        }
         main.post {
             if (::title.isInitialized) title.text = "Launch failed"
             if (::status.isInitialized) status.text = reason
@@ -265,8 +293,61 @@ class RobloxGuestActivity : Activity() {
             if (::logPanel.isInitialized) logPanel.visibility = View.VISIBLE
             if (::actions.isInitialized) actions.visibility = View.VISIBLE
             log("ERROR: $reason", pct, true)
+            trace?.lineSequence()?.forEach { log(it, pct, true) }
             Toast.makeText(this, reason, Toast.LENGTH_LONG).show()
+            startFallbackCountdown()
         }
+    }
+
+    /**
+     * The in-process host is experimental. When it fails, open the installed Roblox the
+     * normal way after a short countdown so the launch still ends in Roblox. Any tap on
+     * Copy log / Logcat / Stay cancels the countdown so the log can be read.
+     */
+    private fun startFallbackCountdown() {
+        if (!intent.getBooleanExtra(EXTRA_AUTO_FALLBACK, true) || fallbackCancelled || isFinishing) return
+        fallbackLeft = FALLBACK_SECONDS
+        stayButton.visibility = View.VISIBLE
+        val tick = object : Runnable {
+            override fun run() {
+                if (fallbackCancelled || isFinishing) return
+                if (fallbackLeft <= 0) { openRobloxNormally(); return }
+                detail.text = "Opening Roblox normally in ${fallbackLeft}s · tap Stay to read the log"
+                fallbackLeft--
+                main.postDelayed(this, 1000)
+            }
+        }
+        main.post(tick)
+    }
+
+    private fun cancelFallback(message: String?) {
+        if (fallbackCancelled) return
+        fallbackCancelled = true
+        if (::stayButton.isInitialized) stayButton.visibility = View.GONE
+        if (message != null && ::detail.isInitialized) detail.text = message
+    }
+
+    /** Launch the installed Roblox app through its normal entry point (deep link when a place is set). */
+    private fun openRobloxNormally() {
+        cancelFallback(null)
+        // The guest changed ActivityThread's bound identity; put it back before starting
+        // another activity from this process.
+        runCatching { guest?.destroy() }
+        guest = null
+        val place = placeId
+        val link = place?.let {
+            Intent(Intent.ACTION_VIEW, Uri.parse("roblox://placeId=$it")).setPackage(RobloxPackage.PACKAGE)
+                .takeIf { i -> i.resolveActivity(packageManager) != null }
+        }
+        val launch = link ?: packageManager.getLaunchIntentForPackage(RobloxPackage.PACKAGE)
+        if (launch == null) {
+            Toast.makeText(this, "Roblox launch intent unavailable", Toast.LENGTH_LONG).show()
+            return
+        }
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+        runCatching { startActivity(launch) }
+            .onSuccess { finish() }
+            .onFailure { Toast.makeText(this, "Could not start Roblox: ${it.summary()}", Toast.LENGTH_LONG).show() }
     }
 
     private fun appendLogcat() {
@@ -276,7 +357,8 @@ class RobloxGuestActivity : Activity() {
                     .redirectErrorStream(true)
                     .start()
                 process.inputStream.bufferedReader().readText().takeLast(16000)
-            }.getOrElse { "logcat unavailable: ${it.message}" }
+                    .ifBlank { "(logcat returned nothing: this device hides it from apps. Use: adb logcat -s GingerRoblox AndroidRuntime DEBUG libc)" }
+            }.getOrElse { "logcat unavailable: ${it.summary()}" }
             main.post {
                 logView.append("\n--- logcat (own UID only) ---\n$text\n")
                 logScroll.post { logScroll.fullScroll(View.FOCUS_DOWN) }
@@ -357,6 +439,8 @@ class RobloxGuestActivity : Activity() {
 
     companion object {
         const val EXTRA_PLACE_ID = "ginger.roblox.place"
+        const val EXTRA_AUTO_FALLBACK = "ginger.roblox.autofallback"
+        private const val FALLBACK_SECONDS = 10
 
         fun intent(context: Context, placeId: Long?): Intent =
             Intent(context, RobloxGuestActivity::class.java).apply {
