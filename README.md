@@ -37,19 +37,37 @@ its types across the boundary: the seam is a small C ABI in
   coroutine scheduler, a preemptive execution budget (Luau interrupt), a
   bounded bytecode cache, a hot-reloadable module registry, a p95 frame-time
   governor (resolution scale, FPS cap, quality tier), thermal pressure
-  handling, and a bounded command queue. 38 host tests + 2 integration tests.
+  handling, and a bounded command queue. 39 host tests + 2 integration tests,
+  including modern Luau syntax (type annotations, `continue`, `+=`, string
+  interpolation).
   Also mirrored at
   [Lynxifyy/GingerRBLX-Preloader](https://github.com/Lynxifyy/GingerRBLX-Preloader).
 - **C++ engine** — dynamic symbol loading, a real ptrace `process_vm_writev`
   injector, ELF/proc-maps parsing, AArch64 trampolines, thermal monitoring via
   Android `PowerManager` and sysfs, a GLES3 post-process pipeline with
   quality-budgeted passes, a real frame pacer (`eglSwapInterval(0)` plus
-  `ANativeWindow_setFrameRate`), and the JNI surface.
+  `ANativeWindow_setFrameRate`), and the JNI surface. The embedded host feeds
+  the virtual display through a `SurfaceTexture` and a real EGL compositor, so
+  the shader toggle is not a dead switch.
 - **Android app** — a complete Compose UI for both phone and tablet, live
   engine telemetry, a Luau module browser/editor/runner, settings persisted in
   `SharedPreferences`, a foreground service that keeps the engine alive while
   Roblox is in the foreground, and an APK that packages all three `.so` files
-  for `arm64-v8a` and `armeabi-v7a`.
+  for `arm64-v8a` and `armeabi-v7a`. The embedded path uses a real GLES3
+  compositor (`GlCompositor.kt`) with an external-texture pass and ACES tonemap,
+  sharpen, saturation, and vignette.
+- **Studio** — a real Android scene editor: a Rust instance tree with typed
+  properties and undo/redo, a Luau runtime with `Instance.new`, `game`,
+  `workspace`, `Vector3`, and `Color3`, a JNI bridge, and a Compose explorer,
+  inspector, script editor, output/command bar, and isometric viewport. See
+  [docs/STUDIO.md](docs/STUDIO.md).
+- **In-process host probe** — package discovery, ABI split extraction, global
+  `dlopen` of the helper libraries, `System.load` of `libroblox.so`, and a
+  `DexClassLoader` probe of the real launcher classes. It is a probe, not a
+  frame: C5/C6 are documented and not claimed. See
+  [docs/INPROCESS_HOST.md](docs/INPROCESS_HOST.md) and
+  [docs/ROBLOX-APK-INVENTORY.md](docs/ROBLOX-APK-INVENTORY.md). Inspect a
+  package with `scripts/inspect-roblox-apk.sh <apk|xapk> [outdir]`.
 - **ImGui mod menu** — a flat dark menu (Player / Visuals / World / Config) with a
   real dual-Kawase backdrop blur, vendored Dear ImGui, built as `libginger_menu.so`. It is
   intended to be called from the injected render hook (see
@@ -215,9 +233,10 @@ Two pieces cannot be completed from a source checkout alone:
    offsets are a device-integration task, not something that can be invented
    here.
 
-The shader stack and ImGui menu compile and are budget-gated, but they need a
-render hook with a current GLES context on the device to draw. The launcher's
-own UI and performance engine do not depend on that hook.
+The embedded host now owns a real EGL context and a `SurfaceTexture` compositor,
+so the post-process shader runs on the virtual display without a hook inside
+Roblox. The ImGui menu still needs a render hook inside the Roblox process to
+draw; the launcher's own UI and performance engine do not depend on that hook.
 
 Nothing here bypasses Roblox anti-cheat, and using an injector may violate
 Roblox's terms of service. Treat it as an educational/performance research

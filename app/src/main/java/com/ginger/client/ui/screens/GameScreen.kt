@@ -2,6 +2,7 @@ package com.ginger.client.ui.screens
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.PixelFormat
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.SurfaceHolder
@@ -77,6 +78,7 @@ private fun BoxScope.Overlay(text: String) {
 @SuppressLint("ViewConstructor")
 private class GameSurface(context: Context, private val host: RobloxHost) : SurfaceView(context), SurfaceHolder.Callback {
     init {
+        holder.setFormat(PixelFormat.RGBA_8888)
         if (host.displayWidth > 0) holder.setFixedSize(host.displayWidth, host.displayHeight)
         holder.addCallback(this)
         isFocusable = false

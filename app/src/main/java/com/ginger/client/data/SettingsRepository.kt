@@ -22,6 +22,20 @@ data class Settings(
     val profiles: String = "main",
     /** "auto" uses the embedded host when Shizuku is ready, "embedded" insists on it, "external" opens the Roblox app. */
     val launchMode: String = "auto",
+    /** Hide the system bars and draw under the cutout. */
+    val fullscreen: Boolean = true,
+    /** "left", "right", "top" or "bottom". */
+    val navPosition: String = "left",
+    val navLabels: Boolean = false,
+    val navCompact: Boolean = false,
+    /** "compact", "comfortable" or "spacious". */
+    val density: String = "comfortable",
+    val fontScale: Float = 1f,
+    /** "solid" or "gradient". */
+    val background: String = "solid",
+    val showStatusPills: Boolean = true,
+    /** JSON object keyed by profile name: {color, icon, note}. */
+    val profileMeta: String = "{}",
 ) {
     val qualityTier: Int
         get() = when (quality) {
@@ -32,6 +46,8 @@ data class Settings(
         }
 
     val profileList: List<String> get() = profiles.split(",").map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { listOf("main") }
+
+    fun profile(name: String): ProfileMeta = ProfileMetas.parse(profileMeta)[name] ?: ProfileMeta(name)
 
     val effectiveCap: Int
         get() = if (fpsUnlock) 144 else fpsCap
@@ -57,6 +73,15 @@ class SettingsRepository(context: Context) {
         accent = prefs.getString("accent", "ember") ?: "ember",
         profiles = prefs.getString("profiles", "main") ?: "main",
         launchMode = prefs.getString("launchMode", "auto") ?: "auto",
+        fullscreen = prefs.getBoolean("fullscreen", true),
+        navPosition = prefs.getString("navPosition", "left") ?: "left",
+        navLabels = prefs.getBoolean("navLabels", false),
+        navCompact = prefs.getBoolean("navCompact", false),
+        density = prefs.getString("density", "comfortable") ?: "comfortable",
+        fontScale = prefs.getFloat("fontScale", 1f),
+        background = prefs.getString("background", "solid") ?: "solid",
+        showStatusPills = prefs.getBoolean("showStatusPills", true),
+        profileMeta = prefs.getString("profileMeta", "{}") ?: "{}",
     )
 
     fun update(transform: (Settings) -> Settings) {
@@ -77,6 +102,15 @@ class SettingsRepository(context: Context) {
             .putString("accent", next.accent)
             .putString("profiles", next.profiles)
             .putString("launchMode", next.launchMode)
+            .putBoolean("fullscreen", next.fullscreen)
+            .putString("navPosition", next.navPosition)
+            .putBoolean("navLabels", next.navLabels)
+            .putBoolean("navCompact", next.navCompact)
+            .putString("density", next.density)
+            .putFloat("fontScale", next.fontScale)
+            .putString("background", next.background)
+            .putBoolean("showStatusPills", next.showStatusPills)
+            .putString("profileMeta", next.profileMeta)
             .apply()
     }
 }

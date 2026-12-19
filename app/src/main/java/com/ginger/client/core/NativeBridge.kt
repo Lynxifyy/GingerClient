@@ -31,6 +31,8 @@ object NativeBridge {
     external fun nativeLog(handle: Long): String
     external fun nativeModules(handle: Long): String
     external fun nativeBuildInfo(): String
+    /** dlopen(RTLD_GLOBAL) a foreign library; returns null on success or the linker error. */
+    external fun nativeDlopenGlobal(path: String): String?
 
     data class Stats(
         val tasks: Int = 0,

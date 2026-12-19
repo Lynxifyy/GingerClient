@@ -15,6 +15,9 @@ jobs:
       - name: Rust preloader tests
         working-directory: native/ginger_preloader
         run: cargo test
+      - name: Rust Studio core tests
+        working-directory: native/studio_core
+        run: cargo test
       - name: Configure C++ core
         run: cmake -S native/ginger_core -B native/ginger_core/build -DGINGER_WITH_RUST=ON -DCMAKE_BUILD_TYPE=Release
       - name: Build C++ core

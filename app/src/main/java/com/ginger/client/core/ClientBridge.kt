@@ -21,7 +21,7 @@ data class LaunchOptions(
     val payloadPath: String? = null,
     /** When set, Roblox is opened straight into this place via the roblox:// deep link. */
     val placeId: Long? = null,
-    /** "auto", "embedded" or "external". See Settings.launchMode. */
+    /** "auto", "embedded", "external" or "inproc" (probe, then fall back). See Settings.launchMode. */
     val launchMode: String = "auto",
 )
 
@@ -104,6 +104,12 @@ class RealClientBridge(
             }
         }
 
+        if (options.launchMode == "inproc") {
+            onEvent(LaunchEvent.Progress("Probing in-process host", 0.90f))
+            val report = runCatching { com.ginger.client.host.inproc.RobloxInProcessHost.probe(context) }.getOrElse { "probe failed: ${it.message}" }
+            val gate = report.lineSequence().firstOrNull { it.startsWith("C3") || it.startsWith("C4") } ?: "no gate result"
+            onEvent(LaunchEvent.Progress("In-process: $gate", 0.93f))
+        }
         onEvent(LaunchEvent.Progress("Handing off to Roblox", 0.95f))
         runCatching {
             context.startForegroundService(Intent(context, LaunchService::class.java))
@@ -117,7 +123,7 @@ class RealClientBridge(
             val w = even(maxOf(dm.widthPixels, dm.heightPixels) * scale)
             val h = even(minOf(dm.widthPixels, dm.heightPixels) * scale)
             val dpi = (dm.densityDpi * scale).toInt().coerceAtLeast(160)
-            val err = host.startBlocking(w, h, dpi, options.placeId) { onEvent(LaunchEvent.Progress(it, 0.97f)) }
+            val err = host.startBlocking(w, h, dpi, options.placeId, options.shaders) { onEvent(LaunchEvent.Progress(it, 0.97f)) }
             if (err == null) { onEvent(LaunchEvent.Launched); return true }
             if (options.launchMode == "embedded") { onEvent(LaunchEvent.Failed(err)); return false }
             onEvent(LaunchEvent.Progress("Embedded launch failed, opening Roblox normally", 0.97f))

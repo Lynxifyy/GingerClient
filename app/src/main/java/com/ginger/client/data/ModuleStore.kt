@@ -14,6 +14,9 @@ data class LuauModule(
     val builtIn: Boolean,
     val source: String,
     val defaultEnabled: Boolean = true,
+    /** Optional manifest icon id (see moduleIcon) and colour (#RRGGBB). */
+    val icon: String = "",
+    val color: String = "",
 )
 
 /**
@@ -41,6 +44,8 @@ class ModuleStore(context: Context) {
                     builtIn = true,
                     source = source,
                     defaultEnabled = manifest.optBoolean("default_enabled", true),
+                    icon = manifest.optString("icon", ""),
+                    color = manifest.optString("color", ""),
                 )
             }.getOrNull()
         }.sortedBy { it.name }
@@ -62,6 +67,8 @@ class ModuleStore(context: Context) {
                     builtIn = false,
                     source = if (sourceFile.exists()) sourceFile.readText() else "",
                     defaultEnabled = manifest.optBoolean("default_enabled", true),
+                    icon = manifest.optString("icon", ""),
+                    color = manifest.optString("color", ""),
                 )
             }.getOrNull()
         }?.sortedBy { it.name } ?: emptyList()
@@ -79,6 +86,8 @@ class ModuleStore(context: Context) {
             .put("category", module.category)
             .put("version", module.version)
             .put("default_enabled", module.defaultEnabled)
+            .put("icon", module.icon)
+            .put("color", module.color)
         File(userDir, "$id.json").writeText(manifest.toString(2))
         File(userDir, "$id.luau").writeText(module.source)
     }
@@ -97,6 +106,8 @@ class ModuleStore(context: Context) {
         .put("category", module.category)
         .put("version", module.version)
         .put("default_enabled", module.defaultEnabled)
+        .put("icon", module.icon)
+        .put("color", module.color)
         .toString()
 
     private fun safeId(id: String): String =

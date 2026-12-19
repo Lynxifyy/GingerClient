@@ -21,7 +21,10 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -181,6 +184,35 @@ fun HDivider() = Box(Modifier.fillMaxWidth().height(1.dp).background(GColor.Bord
 /** Faded brand mark for empty areas. */
 @Composable
 fun Watermark(modifier: Modifier = Modifier, size: Dp = 64.dp) = Icon(GI.Logo, null, modifier.size(size), tint = GColor.Border)
+
+/** The real launcher icon, clipped round. Used in the top bar and the About window. */
+@Composable
+fun GingerMark(size: Dp = 24.dp, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
+    val painter: Painter = painterResource(com.ginger.client.R.mipmap.ic_launcher_round)
+    androidx.compose.foundation.Image(
+        painter, "GingerClient",
+        modifier.size(size).clip(CircleShape)
+            .then(if (onClick != null) Modifier.clickable(remember { MutableInteractionSource() }, null, onClick = onClick) else Modifier),
+        contentScale = ContentScale.Crop,
+    )
+}
+
+/** Local profile avatar: a colour and an icon, not a letter. */
+@Composable
+fun ProfileAvatar(name: String, colorId: String, iconId: String, size: Dp = 32.dp) {
+    val accent = Accents.byId(colorId)
+    Box(Modifier.size(size).clip(CircleShape).background(accent.color.copy(0.20f)).border(1.dp, accent.color.copy(0.55f), CircleShape), contentAlignment = Alignment.Center) {
+        Icon(com.ginger.client.ui.theme.profileIcon(iconId), name, Modifier.size(size * 0.5f), tint = accent.color)
+    }
+}
+
+/** Module icon in a tinted tile. */
+@Composable
+fun ModuleBadge(icon: ImageVector, color: Color, size: Dp = 34.dp) {
+    Box(Modifier.size(size).clip(RoundedCornerShape(9.dp)).background(color.copy(0.14f)).border(1.dp, color.copy(0.35f), RoundedCornerShape(9.dp)), contentAlignment = Alignment.Center) {
+        Icon(icon, null, Modifier.size(size * 0.52f), tint = color)
+    }
+}
 
 @Composable
 fun Avatar(name: String, size: Dp = 32.dp) {

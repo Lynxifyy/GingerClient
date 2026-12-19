@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -16,35 +17,50 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ginger.client.core.NativeBridge
+import com.ginger.client.data.Experience
 import com.ginger.client.ui.components.*
 import com.ginger.client.ui.shell.*
 import com.ginger.client.ui.theme.*
+import kotlinx.coroutines.delay
 
 @Composable
 fun LaunchScreen(state: AppState) {
     var tab by remember { mutableIntStateOf(0) }
     var adding by remember { mutableStateOf(false) }
-    val shown = state.experiences.filter { state.experienceQuery.isBlank() || it.name.contains(state.experienceQuery, true) }
+    LaunchedEffect(state.experienceQuery) {
+        val q = state.experienceQuery
+        if (q.isBlank()) { state.searchExperiences(""); return@LaunchedEffect }
+        delay(350)
+        state.searchExperiences(q)
+    }
+    val searching = state.experienceQuery.isNotBlank()
+    val shown = if (searching) state.searchResults else state.experiences
     Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Panel(Modifier.weight(1f).fillMaxHeight()) {
             Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    GField(state.experienceQuery, { state.experienceQuery = it }, Modifier.weight(1f), "Search experiences", GI.Search)
+                    GField(state.experienceQuery, { state.experienceQuery = it }, Modifier.weight(1f), "Search all of Roblox", GI.Search)
                     GButton("Add experience", { adding = true }, Modifier.height(38.dp), GI.Plus)
                 }
-                if (shown.isEmpty()) Box(Modifier.fillMaxSize()) { Watermark(Modifier.align(Alignment.Center)) }
-                LazyVerticalGrid(GridCells.Adaptive(150.dp), Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(shown, key = { it.placeId }) { g ->
-                        Column(Modifier.animateItem(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            GCard(Modifier.fillMaxWidth().aspectRatio(1f), selected = state.selectedPlace == g.placeId, onClick = { state.selectedPlace = g.placeId }) {
-                                Thumb(g.name, Modifier.fillMaxSize().padding(6.dp), 34, g.placeId)
-                            }
-                            Spacer(Modifier.height(2.dp))
-                            Text(g.name, style = GType.Title.copy(fontSize = 13.sp), maxLines = 1)
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(g.creator.ifBlank { "Place ${g.placeId}" }, style = GType.Mid, maxLines = 1, modifier = Modifier.weight(1f, false)); if (g.verified) Verified()
-                            }
-                            Text(if (g.lastPlayed == 0L) "Never played" else relative(g.lastPlayed), style = GType.Label.copy(color = GColor.Low))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(if (searching) "Results" else "Discover", style = GType.Title)
+                    Text("${shown.size} experiences", style = GType.Label)
+                    if (state.searchLoading) CircularProgressIndicator(Modifier.size(14.dp), color = LocalAccent.current.color, strokeWidth = 2.dp)
+                    Spacer(Modifier.weight(1f))
+                    if (!searching) Text("Your library", style = GType.Label.copy(color = GColor.Low))
+                }
+                state.searchError?.let { Text(it, style = GType.Label.copy(color = GColor.Amber)) }
+                if (shown.isEmpty() && !state.searchLoading) Box(Modifier.fillMaxSize()) { Watermark(Modifier.align(Alignment.Center)) }
+                LazyVerticalGrid(
+                    GridCells.Adaptive(150.dp), Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    items(shown, key = { if (it.placeId != 0L) "p${it.placeId}" else "u${it.universeId}" }) { g ->
+                        ExperienceCard(g, state.selectedPlace == g.placeId && g.placeId != 0L) { state.selectExperience(g) }
+                    }
+                    if (searching && state.searchNext != null) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            GButton("Load more results", { state.loadMoreSearch() }, Modifier.fillMaxWidth(), GI.Download)
                         }
                     }
                 }
@@ -58,6 +74,28 @@ fun LaunchScreen(state: AppState) {
     if (adding) AddExperienceDialog(state) { adding = false }
 }
 
+@Composable
+private fun ExperienceCard(g: Experience, selected: Boolean, onClick: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        GCard(Modifier.fillMaxWidth().aspectRatio(1f), selected = selected, onClick = onClick) {
+            Thumb(g.name, Modifier.fillMaxSize().padding(6.dp), 34, g.placeId.takeIf { it != 0L }, g.universeId)
+            if (g.playing > 0) Box(Modifier.align(Alignment.BottomEnd).padding(9.dp)) { Tag("${count(g.playing)} playing") }
+        }
+        Spacer(Modifier.height(2.dp))
+        Text(g.name, style = GType.Title.copy(fontSize = 13.sp), maxLines = 1)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(g.creator.ifBlank { "Place ${g.placeId}" }, style = GType.Mid, maxLines = 1, modifier = Modifier.weight(1f, false)); if (g.verified) Verified()
+        }
+        Text(if (g.lastPlayed == 0L) "Not played yet" else relative(g.lastPlayed), style = GType.Label.copy(color = GColor.Low))
+    }
+}
+
+private fun count(n: Long): String = when {
+    n >= 1_000_000 -> "%.1fM".format(n / 1_000_000.0)
+    n >= 1_000 -> "%.1fK".format(n / 1_000.0)
+    else -> "$n"
+}
+
 private fun relative(t: Long): String {
     val m = (System.currentTimeMillis() - t) / 60000
     return when { m < 1 -> "Just now"; m < 60 -> "${m}m ago"; m < 1440 -> "${m / 60}h ago"; else -> "${m / 1440}d ago" }
@@ -67,18 +105,27 @@ private fun relative(t: Long): String {
 private fun ColumnScope.LaunchPanel(state: AppState) {
     val s = state.settings
     val game = state.experiences.firstOrNull { it.placeId == state.selectedPlace }
+        ?: state.searchResults.firstOrNull { it.placeId == state.selectedPlace }
     if (game != null) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Thumb(game.name, Modifier.size(48.dp), 16, game.placeId)
+            Thumb(game.name, Modifier.size(48.dp), 16, game.placeId.takeIf { it != 0L }, game.universeId)
             Column(Modifier.weight(1f)) {
                 Text(game.name, style = GType.Title, maxLines = 1)
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) { Text(game.creator.ifBlank { "Place ${game.placeId}" }, style = GType.Mid, maxLines = 1); if (game.verified) Verified() }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(game.creator.ifBlank { "Place ${game.placeId}" }, style = GType.Mid, maxLines = 1); if (game.verified) Verified()
+                }
             }
             IconBtn(GI.Trash, "Remove", { state.removeExperience(game.placeId) }, size = 32.dp)
         }
     } else Text("Pick an experience, or launch Roblox to its home screen.", style = GType.Mid)
     HDivider()
-    Labeled("Profile") { GSelect(s.profileId, s.profileList, { p -> state.updateSettings { it.copy(profileId = p) } }, Modifier.fillMaxWidth()) }
+    Labeled("Profile") {
+        val meta = s.profile(s.profileId)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            ProfileAvatar(s.profileId, meta.color, meta.icon, 26.dp)
+            GSelect(s.profileId, s.profileList, { p -> state.updateSettings { it.copy(profileId = p) } }, Modifier.weight(1f))
+        }
+    }
     Labeled("Quality") { GSelect(s.quality, listOf("Potato", "Low", "Balanced", "Ultra"), { q -> state.updateSettings { it.copy(quality = q) } }, Modifier.fillMaxWidth()) }
     Column {
         SettingRow("FPS unlock") { GToggle(s.fpsUnlock, { v -> state.updateSettings { it.copy(fpsUnlock = v) } }) }

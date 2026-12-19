@@ -1,0 +1,23 @@
+[package]
+name = "ginger_studio"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+description = "Ginger Studio core: instance tree, properties, undo/redo, and a Luau scene runtime."
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+mlua = { version = "0.10", features = ["luau"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+jni = "0.21"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+overflow-checks = false
+strip = true

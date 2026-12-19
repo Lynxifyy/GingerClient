@@ -31,10 +31,14 @@ import kotlinx.coroutines.withContext
 
 /** Experience icon from the public thumbnails API, or tinted initials while loading or offline. */
 @Composable
-fun Thumb(name: String, modifier: Modifier = Modifier, fontSize: Int = 30, placeId: Long? = null) {
+fun Thumb(name: String, modifier: Modifier = Modifier, fontSize: Int = 30, placeId: Long? = null, universeId: Long = 0L) {
     val hue = ((name.hashCode() and 0x7fffffff) % 360).toFloat()
-    val bmp by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, placeId) {
-        value = if (placeId == null) null else withContext(Dispatchers.IO) { RobloxApi.icon(placeId)?.asImageBitmap() }
+    val bmp by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, placeId, universeId) {
+        value = when {
+            universeId != 0L -> withContext(Dispatchers.IO) { RobloxApi.iconForUniverse(universeId)?.asImageBitmap() }
+            placeId != null -> withContext(Dispatchers.IO) { RobloxApi.icon(placeId)?.asImageBitmap() }
+            else -> null
+        }
     }
     Box(modifier.clip(RoundedCornerShape(10.dp)).background(Color.hsv(hue, 0.28f, 0.20f)), contentAlignment = Alignment.Center) {
         val b = bmp

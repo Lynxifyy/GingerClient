@@ -16,14 +16,21 @@ import com.ginger.client.core.RealClientBridge
 import com.ginger.client.data.Experience
 import com.ginger.client.data.ExperienceStore
 import com.ginger.client.data.LuauModule
+import com.ginger.client.data.RobloxAccount
+import com.ginger.client.data.RobloxAccountStore
 import com.ginger.client.data.RobloxApi
 import com.ginger.client.data.ModuleStore
+import com.ginger.client.data.ProfileMeta
+import com.ginger.client.data.ProfileMetas
 import com.ginger.client.data.Settings
 import com.ginger.client.data.SettingsRepository
+import com.ginger.client.studio.StudioState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class Tab(val label: String) {
     Launch("Launch"),
@@ -46,8 +53,10 @@ class AppState(context: Context) {
     val settingsRepo = SettingsRepository(context)
     val moduleStore = ModuleStore(context)
     val experienceStore = ExperienceStore(context)
+    val accountStore = RobloxAccountStore(context)
     val engine = Engine()
     val host = com.ginger.client.host.RobloxHost(context)
+    val studio = StudioState(context)
     val bridge: ClientBridge = RealClientBridge(context, engine, settingsRepo, moduleStore, host)
     val appContext: Context = context.applicationContext
 
@@ -87,6 +96,26 @@ class AppState(context: Context) {
     var experienceQuery by mutableStateOf("")
     var addExperienceError by mutableStateOf<String?>(null)
 
+    // Live Roblox search. The local library remains the offline fallback.
+    var searchResults by mutableStateOf<List<Experience>>(emptyList())
+        private set
+    var searchLoading by mutableStateOf(false)
+        private set
+    var searchError by mutableStateOf<String?>(null)
+        private set
+    var searchNext by mutableStateOf<String?>(null)
+        private set
+    private var searchJob: Job? = null
+
+    // The public profile linked to this device. Roblox's own login stays inside Roblox.
+    var account by mutableStateOf(accountStore.load())
+        private set
+    var accountLoading by mutableStateOf(false)
+        private set
+    var accountError by mutableStateOf<String?>(null)
+        private set
+    var inprocReport by mutableStateOf<String?>(null)
+
     fun addExperience(input: String) {
         val id = ExperienceStore.parsePlaceId(input)
         if (id == null) { addExperienceError = "Paste a place id or a roblox.com/games link."; return }
@@ -101,6 +130,90 @@ class AppState(context: Context) {
                 experienceStore.save(experiences)
             }
         }
+    }
+
+    /** Debounced by the caller. Empty query clears results and shows the local library. */
+    fun searchExperiences(query: String, append: Boolean = false) {
+        if (query.isBlank()) {
+            searchJob?.cancel(); searchResults = emptyList(); searchNext = null; searchError = null; searchLoading = false
+            return
+        }
+        searchJob?.cancel()
+        searchJob = scope.launch {
+            searchLoading = true
+            searchError = null
+            val page = withContext(Dispatchers.IO) { RobloxApi.search(query, if (append) searchNext.orEmpty() else "") }
+            if (page == null) {
+                searchError = "Roblox search is unavailable right now. Your library still works."
+                searchLoading = false
+                return@launch
+            }
+            searchResults = if (append) searchResults + page.items else page.items
+            searchNext = page.nextPageToken
+            if (searchResults.isEmpty()) searchError = "No experiences matched \"$query\"."
+            searchLoading = false
+        }
+    }
+
+    fun loadMoreSearch() {
+        val q = experienceQuery
+        if (q.isNotBlank() && searchNext != null) searchExperiences(q, append = true)
+    }
+
+    /** Search results can arrive without a place id; resolve it before launch. */
+    fun selectExperience(e: Experience) {
+        if (e.placeId != 0L) {
+            selectedPlace = e.placeId
+            if (experiences.none { it.placeId == e.placeId }) {
+                experiences = listOf(e) + experiences
+                experienceStore.save(experiences)
+            }
+            return
+        }
+        scope.launch {
+            val p = withContext(Dispatchers.IO) { RobloxApi.placeId(e.universeId) }
+            if (p != null) {
+                selectedPlace = p
+                val resolved = e.copy(placeId = p)
+                if (experiences.none { it.placeId == p }) {
+                    experiences = listOf(resolved) + experiences
+                    experienceStore.save(experiences)
+                }
+            } else {
+                addExperienceError = "Could not resolve that experience's place id."
+            }
+        }
+    }
+
+    fun linkAccount(input: String) {
+        val clean = input.trim()
+        if (clean.isEmpty()) { accountError = "Enter a Roblox username or user id."; return }
+        accountLoading = true
+        accountError = null
+        scope.launch {
+            val id = withContext(Dispatchers.IO) { RobloxApi.userIdFor(clean) }
+            val profile = id?.let { withContext(Dispatchers.IO) { RobloxApi.userProfile(it) } }
+            if (profile == null) {
+                accountError = "No public Roblox account matched \"$clean\"."
+            } else {
+                account = profile
+                accountStore.save(profile)
+            }
+            accountLoading = false
+        }
+    }
+
+    fun probeInProcess() {
+        inprocReport = "Probing Roblox package, native libraries, and dex..."
+        scope.launch {
+            inprocReport = withContext(Dispatchers.IO) { com.ginger.client.host.inproc.RobloxInProcessHost.probe(appContext) }
+        }
+    }
+
+    fun unlinkAccount() {
+        account = null
+        accountError = null
+        accountStore.clear()
     }
 
     fun removeExperience(placeId: Long) {
@@ -224,18 +337,54 @@ class AppState(context: Context) {
         }
     }
 
-    fun addProfile(name: String) {
+    fun addProfile(name: String, color: String = "ember", icon: String = "account", note: String = "") {
         val n = name.trim().replace(",", "").take(24)
         if (n.isEmpty() || n in settings.profileList) return
-        updateSettings { it.copy(profiles = (it.profileList + n).joinToString(","), profileId = n) }
+        updateSettings { st ->
+            val meta = ProfileMetas.parse(st.profileMeta) + (n to ProfileMeta(n, color, icon, note))
+            st.copy(profiles = (st.profileList + n).joinToString(","), profileId = n, profileMeta = ProfileMetas.encode(meta))
+        }
     }
 
     fun removeProfile(name: String) {
         if (settings.profileList.size <= 1) return
         updateSettings { st ->
             val left = st.profileList - name
-            st.copy(profiles = left.joinToString(","), profileId = if (st.profileId == name) left.first() else st.profileId)
+            val meta = ProfileMetas.parse(st.profileMeta) - name
+            st.copy(
+                profiles = left.joinToString(","),
+                profileId = if (st.profileId == name) left.first() else st.profileId,
+                profileMeta = ProfileMetas.encode(meta),
+            )
         }
+    }
+
+    /** Rename and restyle one profile. The active profile follows the rename. */
+    fun updateProfile(oldName: String, newName: String, color: String, icon: String, note: String): Boolean {
+        val n = newName.trim().replace(",", "").take(24)
+        if (n.isEmpty()) return false
+        if (n != oldName && n in settings.profileList) return false
+        updateSettings { st ->
+            val names = st.profileList.map { if (it == oldName) n else it }
+            val meta = ProfileMetas.parse(st.profileMeta).toMutableMap()
+            meta.remove(oldName)
+            meta[n] = ProfileMeta(n, color, icon, note)
+            st.copy(
+                profiles = names.joinToString(","),
+                profileId = if (st.profileId == oldName) n else st.profileId,
+                profileMeta = ProfileMetas.encode(meta),
+            )
+        }
+        return true
+    }
+
+    fun duplicateProfile(name: String) {
+        val base = "${name} copy"
+        var candidate = base
+        var i = 2
+        while (candidate in settings.profileList) { candidate = "$base $i"; i++ }
+        val meta = settings.profile(name)
+        addProfile(candidate, meta.color, meta.icon, meta.note)
     }
 
     /** Stop the embedded Roblox session (or just clear state for an external launch). */
@@ -262,5 +411,6 @@ class AppState(context: Context) {
         setFrameReporting(false)
         bridge.stop()
         host.shutdown()
+        studio.close()
     }
 }

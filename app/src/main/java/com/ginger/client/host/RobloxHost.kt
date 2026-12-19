@@ -56,6 +56,8 @@ class RobloxHost(context: Context) {
     @Volatile private var service: IHostService? = null
     @Volatile private var display: VirtualDisplay? = null
     @Volatile private var surface: Surface? = null
+    private var compositor: GlCompositor? = null
+    private var compositorSurface: Surface? = null
     private var pollJob: Job? = null
     private var connection: ServiceConnection? = null
     private val args by lazy {
@@ -98,7 +100,7 @@ class RobloxHost(context: Context) {
      * Blocking. Creates the display, starts Roblox on it, and returns null on success or a
      * human-readable reason on failure. Call from a background thread.
      */
-    fun startBlocking(width: Int, height: Int, dpi: Int, placeId: Long?, onStep: (String) -> Unit): String? = runBlocking {
+    fun startBlocking(width: Int, height: Int, dpi: Int, placeId: Long?, shaders: Boolean, onStep: (String) -> Unit): String? = runBlocking {
         if (access() != HostAccess.Ready) return@runBlocking "Shizuku access is not ready"
         stopInternal(killRoblox = false)
         fun step(s: String) { _state.value = HostState.Starting(s); onStep(s) }
@@ -109,8 +111,18 @@ class RobloxHost(context: Context) {
         step("Creating display")
         val dm = app.getSystemService(DisplayManager::class.java)
         val flags = DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC or DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY or FLAG_DESTROY_CONTENT_ON_REMOVAL
-        val vd = runCatching { dm.createVirtualDisplay("ginger-roblox", width, height, dpi, surface, flags) }.getOrNull()
-            ?: return@runBlocking fail("Android refused to create the virtual display")
+        if (shaders) {
+            val gl = GlCompositor()
+            compositorSurface = gl.start(width, height)
+            if (compositorSurface != null) compositor = gl else gl.stop()
+        }
+        var vd = runCatching { dm.createVirtualDisplay("ginger-roblox", width, height, dpi, compositorSurface ?: surface, flags) }.getOrNull()
+        if (vd == null && compositor != null) {
+            compositor?.stop(); compositor = null
+            compositorSurface?.release(); compositorSurface = null
+            vd = runCatching { dm.createVirtualDisplay("ginger-roblox", width, height, dpi, surface, flags) }.getOrNull()
+        }
+        if (vd == null) return@runBlocking fail("Android refused to create the virtual display")
         display = vd; displayWidth = width; displayHeight = height
         val id = vd.display.displayId
 
@@ -167,7 +179,8 @@ class RobloxHost(context: Context) {
     /** Called by the Game page. Pass null when the page goes away; the session keeps running. */
     fun attachSurface(s: Surface?) {
         surface = s
-        runCatching { display?.surface = s }
+        val gl = compositor
+        if (gl != null) gl.attach(s) else runCatching { display?.surface = s }
     }
 
     /** [ev] is in view pixels; it is scaled into display pixels and injected on the input thread. */
@@ -195,6 +208,8 @@ class RobloxHost(context: Context) {
         if (killRoblox) runCatching { service?.forceStop(ROBLOX) }
         runCatching { display?.release() }
         display = null; displayWidth = 0; displayHeight = 0
+        compositor?.stop(); compositor = null
+        compositorSurface?.release(); compositorSurface = null
     }
 
     /** Release the Shizuku service too. Call when the app is going away. */

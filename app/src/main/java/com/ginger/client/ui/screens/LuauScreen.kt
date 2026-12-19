@@ -13,6 +13,7 @@ import com.ginger.client.data.LuauModule
 import com.ginger.client.ui.components.*
 import com.ginger.client.ui.shell.*
 import com.ginger.client.ui.theme.*
+import com.ginger.client.ui.theme.moduleVisual
 
 @Composable
 fun LuauScreen(state: AppState) {
@@ -40,9 +41,21 @@ fun LuauScreen(state: AppState) {
                 LazyVerticalGrid(GridCells.Adaptive(160.dp), Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(shown, key = { it.id }) { m ->
                         Column(Modifier.animateItem(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            val vis = moduleVisual(m.id, m.name, m.category, m.icon, m.color)
                             GCard(Modifier.fillMaxWidth().aspectRatio(1.25f), selected = selected == m.id, onClick = { selected = m.id; tab = 0 }) {
-                                Text(m.source, style = GType.Mono.copy(fontSize = 9.sp, lineHeight = 13.sp, color = GColor.Low), maxLines = 8, modifier = Modifier.padding(12.dp))
-                                if (m.id in state.enabledIds) Box(Modifier.align(Alignment.TopEnd).padding(8.dp)) { Tag("On") }
+                                Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                                        ModuleBadge(vis.icon, vis.color, 34.dp)
+                                        Column(Modifier.weight(1f)) {
+                                            Text(m.name, style = GType.Title.copy(fontSize = 13.sp), maxLines = 1)
+                                            Text(m.category, style = GType.Label.copy(color = vis.color))
+                                        }
+                                        if (m.id in state.enabledIds) Tag("On")
+                                    }
+                                    Text(m.description.ifBlank { m.source.lineSequence().firstOrNull().orEmpty() }, style = GType.Mid.copy(fontSize = 10.5.sp), maxLines = 3)
+                                    Spacer(Modifier.weight(1f))
+                                    Text(m.source.lineSequence().firstOrNull().orEmpty(), style = GType.Mono.copy(fontSize = 9.sp, color = GColor.Low), maxLines = 1)
+                                }
                             }
                             Spacer(Modifier.height(2.dp))
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -73,7 +86,9 @@ private fun newModule() = LuauModule(
 @Composable
 fun ColumnScope.ModuleEditor(state: AppState, module: LuauModule, modifier: Modifier = Modifier, onDeleted: () -> Unit = {}) {
     var src by remember(module.id, module.source) { mutableStateOf(module.source) }
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    val vis = moduleVisual(module.id, module.name, module.category, module.icon, module.color)
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+        ModuleBadge(vis.icon, vis.color, 30.dp)
         Text("${module.name}.luau", style = GType.Title, modifier = Modifier.weight(1f), maxLines = 1)
         if (module.builtIn) Tag("Built in", false)
     }

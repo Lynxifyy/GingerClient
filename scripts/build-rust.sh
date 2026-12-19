@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# Builds the Rust half (libginger_preloader.so) for the Android ABIs the app
-# ships. The C++ half resolves it at runtime with dlopen, so a missing Rust lib
+# Builds the Rust halves (libginger_preloader.so, libginger_studio.so) for the
+# Android ABIs the app ships. The C++ half resolves it at runtime with dlopen, so a missing Rust lib
 # degrades to "engine unavailable" instead of breaking the build.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 ROOT="$(pwd)"
 CRATE="$ROOT/native/ginger_preloader"
+STUDIO="$ROOT/native/studio_core"
 OUT="$ROOT/app/src/main/jniLibs"
 
 if ! command -v cargo >/dev/null 2>&1; then
@@ -24,3 +25,10 @@ cd "$CRATE"
 echo "[ginger] building libginger_preloader.so for arm64-v8a, armeabi-v7a"
 cargo ndk -t arm64-v8a -t armeabi-v7a -o "$OUT" build --release
 echo "[ginger] Rust preloader written to $OUT"
+
+if [ -f "$STUDIO/Cargo.toml" ]; then
+    echo "[ginger] building libginger_studio.so for arm64-v8a, armeabi-v7a"
+    cd "$STUDIO"
+    cargo ndk -t arm64-v8a -t armeabi-v7a -o "$OUT" build --release
+    echo "[ginger] Rust Studio core written to $OUT"
+fi

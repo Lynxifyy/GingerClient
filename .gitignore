@@ -18,3 +18,4 @@ native/ginger_preloader/target/
 *.apks
 roblox-apk/
 __pycache__/
+native/studio_core/target/

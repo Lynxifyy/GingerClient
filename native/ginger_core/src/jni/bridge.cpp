@@ -5,6 +5,7 @@
 #if defined(__ANDROID__)
 
 #include <jni.h>
+#include <dlfcn.h>
 
 #include <cstring>
 #include <string>
@@ -154,6 +155,21 @@ JNIEXPORT jstring JNICALL Java_com_ginger_client_core_NativeBridge_nativeModules
 
 JNIEXPORT jstring JNICALL Java_com_ginger_client_core_NativeBridge_nativeBuildInfo(JNIEnv* env, jclass) {
     return to_jstring(env, ginger::build_info());
+}
+
+// Maps a foreign library into this process without running its JNI_OnLoad.
+// Used by the in-process Roblox host to satisfy DT_NEEDED entries before
+// System.load opens the main library.
+JNIEXPORT jstring JNICALL Java_com_ginger_client_core_NativeBridge_nativeDlopenGlobal(JNIEnv* env, jclass, jstring path) {
+    if (path == nullptr) return nullptr;
+    const char* p = env->GetStringUTFChars(path, nullptr);
+    if (p == nullptr) return nullptr;
+    dlerror();
+    void* handle = dlopen(p, RTLD_NOW | RTLD_GLOBAL);
+    env->ReleaseStringUTFChars(path, p);
+    if (handle != nullptr) return nullptr;
+    const char* err = dlerror();
+    return to_jstring(env, err ? err : "dlopen failed");
 }
 
 }  // extern "C"
