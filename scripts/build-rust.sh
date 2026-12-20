@@ -22,13 +22,13 @@ fi
 
 mkdir -p "$OUT"
 cd "$CRATE"
-echo "[ginger] building libginger_preloader.so for arm64-v8a, armeabi-v7a"
-cargo ndk -t arm64-v8a -t armeabi-v7a -o "$OUT" build --release
+echo "[ginger] building libginger_preloader.so for arm64-v8a, armeabi-v7a, x86_64"
+cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -o "$OUT" build --release
 echo "[ginger] Rust preloader written to $OUT"
 
 if [ -f "$STUDIO/Cargo.toml" ]; then
-    echo "[ginger] building libginger_studio.so for arm64-v8a, armeabi-v7a"
+    echo "[ginger] building libginger_studio.so for arm64-v8a, armeabi-v7a, x86_64"
     cd "$STUDIO"
-    cargo ndk -t arm64-v8a -t armeabi-v7a -o "$OUT" build --release
+    cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -o "$OUT" build --release
     echo "[ginger] Rust Studio core written to $OUT"
 fi
