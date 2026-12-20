@@ -5,6 +5,7 @@ import android.content.ContextWrapper
 import android.content.SharedPreferences
 import android.content.pm.ApplicationInfo
 import android.content.res.AssetManager
+import android.content.res.Configuration
 import android.content.res.Resources
 import java.io.File
 
@@ -46,4 +47,12 @@ class RobloxContext(
 
     override fun getSharedPreferences(name: String, mode: Int): SharedPreferences =
         super.getSharedPreferences("roblox_$name", mode)
+
+    /**
+     * MainGameActivity.attachBaseContext calls createConfigurationContext() and
+     * passes the result to super.attachBaseContext(). The ContextWrapper default
+     * delegates to Ginger's host context, which replaces the Roblox resource
+     * table with Ginger's. Keep the Roblox context (and its resources) instead.
+     */
+    override fun createConfigurationContext(overrideConfiguration: Configuration): Context = this
 }
