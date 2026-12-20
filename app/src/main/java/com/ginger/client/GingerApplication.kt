@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Intent
 import android.os.Build
 import android.os.Process
+import android.util.Log
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -18,7 +19,16 @@ class GingerApplication : Application() {
         super.onCreate()
         val name = processName()
         if (name.endsWith(":crash")) return
+        val guestProcess = name == "com.roblox.client"
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            // The guest runs under Ginger's UID while presenting Roblox's package.
+            // Roblox's widget/appwidget startup calls are rejected by the system
+            // with "Package com.roblox.client does not belong to <uid>"; these
+            // background widgets are nonessential and must not kill the game.
+            if (guestProcess && error.isGuestPackageOwnershipFailure()) {
+                Log.w("GingerRoblox", "ignored guest package-ownership failure on ${thread.name}: ${error.message}")
+                return@setDefaultUncaughtExceptionHandler
+            }
             runCatching {
                 val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
                 File(filesDir, "last-crash.txt").writeText(
@@ -43,30 +53,37 @@ class GingerApplication : Application() {
                 Runtime.getRuntime().exit(10)
             }.start()
         }
-        // The stage marker belongs to the guest process only. Main-process
-        // startup must never turn a previous guest failure into a crash screen.
+        // A stage marker left by an earlier guest process is not proof that this
+        // process is crashing. Treating it as one made every retry open CrashActivity
+        // before the new host had even finished booting. Record the previous stage
+        // for diagnostics and let the current boot replace it.
         if (name == "com.roblox.client") {
             val stage = File(filesDir, "inproc-stage.txt")
             if (stage.isFile) {
                 val text = runCatching { stage.readText() }.getOrDefault("unknown stage")
-                if (text.startsWith("FAILED") || text.startsWith("C6")) {
-                    stage.delete()
-                } else {
+                if (text.isNotBlank() && !text.startsWith("FAILED") && !text.startsWith("C6")) {
                     runCatching {
                         File(filesDir, "last-crash.txt").writeText(
-                            "GingerClient in-process host died\nstage=$text\n\n" +
-                                "This is a native/process crash: no Java stack was written.\n" +
+                            "Previous in-process host ended without a Java stack\nstage=$text\n\n" +
+                                "This is a native/process crash; the next launch continues normally.\n" +
                                 "Attach adb logcat for the signal and tombstone.",
-                        )
-                        stage.delete()
-                        startActivity(
-                            Intent(this, CrashActivity::class.java)
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
                         )
                     }
                 }
+                stage.delete()
             }
         }
+    }
+
+    private fun Throwable.isGuestPackageOwnershipFailure(): Boolean {
+        if (this !is SecurityException) return false
+        val text = message ?: return false
+        return text.contains("com.roblox.client") && (
+            text.contains("does not belong") ||
+                text.contains("not allowed") ||
+                text.contains("cannot schedule") ||
+                text.contains("Permission Denial")
+            )
     }
 
     private fun processName(): String =

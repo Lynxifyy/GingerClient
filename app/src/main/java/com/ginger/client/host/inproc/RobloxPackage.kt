@@ -23,6 +23,7 @@ data class RobloxPackage(
 
     companion object {
         const val PACKAGE = "com.roblox.client"
+        private val SUPPORTED_ABIS = setOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
 
         @Suppress("DEPRECATION")
         fun find(context: Context): RobloxPackage? = runCatching {
@@ -33,7 +34,11 @@ data class RobloxPackage(
                 pm.getPackageInfo(PACKAGE, 0)
             }
             val ai = info.applicationInfo ?: return null
-            val abi = Build.SUPPORTED_ABIS.firstOrNull { it == "arm64-v8a" || it == "armeabi-v7a" } ?: "arm64-v8a"
+            // Pick an ABI the device can execute and that Roblox actually installed.
+            // Hard-coding arm64 selected the wrong native tree on x86_64 and 32-bit devices.
+            val abi = Build.SUPPORTED_ABIS.firstOrNull { candidate ->
+                candidate in SUPPORTED_ABIS && ai.nativeLibraryDir?.let { File(it, "libroblox.so").isFile } == true
+            } ?: Build.SUPPORTED_ABIS.firstOrNull { it in SUPPORTED_ABIS } ?: "arm64-v8a"
             val splits = ai.splitSourceDirs?.map(::File)?.filter { it.isFile } ?: emptyList()
             val launcher = pm.getLaunchIntentForPackage(PACKAGE)?.component?.className
             val game = "com.roblox.client.startup.MainGameActivity"
