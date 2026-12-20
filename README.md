@@ -53,7 +53,7 @@ its types across the boundary: the seam is a small C ABI in
   engine telemetry, a Luau module browser/editor/runner, settings persisted in
   `SharedPreferences`, a foreground service that keeps the engine alive while
   Roblox is in the foreground, and an APK that packages all three `.so` files
-  for `arm64-v8a` and `armeabi-v7a`. The embedded path uses a real GLES3
+  for `arm64-v8a`, `armeabi-v7a` and `x86_64`. The embedded path uses a real GLES3
   compositor (`GlCompositor.kt`) with an external-texture pass and ACES tonemap,
   sharpen, saturation, and vignette.
 - **Studio** — a real Android scene editor: a Rust instance tree with typed
@@ -100,11 +100,11 @@ host library).
 ### Android APK
 
 Prerequisites: JDK 17, Android SDK 34, NDK 26.1.10909125, CMake 3.22.1, Rust
-with the `aarch64-linux-android` and `armv7-linux-androideabi` targets, and
-`cargo-ndk`.
+with the `aarch64-linux-android`, `armv7-linux-androideabi` and
+`x86_64-linux-android` targets, and `cargo-ndk`.
 
 ```bash
-rustup target add aarch64-linux-android armv7-linux-androideabi
+rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 cargo install cargo-ndk
 
 export ANDROID_HOME=/path/to/android-sdk
@@ -116,7 +116,7 @@ printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
 ```
 
 `scripts/build-rust.sh` is wired into `preBuild`; it cross-compiles the Rust
-preloader into `app/src/main/jniLibs/{arm64-v8a,armeabi-v7a}`. If cargo or
+preloader into `app/src/main/jniLibs/{arm64-v8a,armeabi-v7a,x86_64}`. If cargo or
 cargo-ndk is absent the script skips cleanly and the app still builds, reporting
 "engine unavailable" at runtime.
 

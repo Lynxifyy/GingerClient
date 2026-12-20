@@ -25,7 +25,7 @@ the native library is large, but the Java/GameActivity layer is the app.
 | C2 Extract | `RobloxNativeLoader.extract` reads `lib/<abi>/*.so` from the base and split APKs into `filesDir/roblox/<versionCode>/<abi>` | Implemented |
 | C3 Map | `RobloxNativeLoader.prepare` extracts the ABI split and creates the combined loader. `mapDependencies` `dlopen`s every helper with `RTLD_NOW|RTLD_GLOBAL`; `GameActivity.onCreate` then loads `libroblox.so` through the combined loader, so `JNI_OnLoad` runs after `RobloxApplication` exists | Implemented |
 | C4 Dex | `RobloxDexProbe` resolves `ActivitySplash`, `MainGameActivity`, `ActivityNativeMain`, `ActivityProtocolLaunch`, `RobloxApplication` from the combined loader | Implemented |
-| C5 Attach | `RobloxGuest` builds Roblox `Resources`/`AssetManager`, creates `RobloxApplication`, instantiates `MainGameActivity`, and calls the hidden `Activity.attach` with the guest activity token | Implemented, device-dependent |
+| C5 Attach | `RobloxGuest` builds Roblox `Resources`/`AssetManager`, creates `RobloxApplication`, instantiates `MainGameActivity`, and calls the hidden `Activity.attach` with the guest activity token | Verified on x86_64 API 35: Roblox splash, login screen, sign-in form and keyboard input |
 | C6 Frame | `RobloxGuest` walks the target decor for a `SurfaceView`/`TextureView` and probes a real frame with `PixelCopy` | Implemented, device-dependent |
 
 `Settings → Advanced → In-process host → Probe` runs C1–C4 and shows the report.
@@ -40,6 +40,16 @@ named `com.roblox.client`. It does not require root, Shizuku, or ADB. The
 process name matters because Roblox's native layer reads it during startup; it
 also means a native crash cannot take down the Ginger launcher. The guest activity shows
 C3/C5/C6 status, and back or Stop ends it.
+
+On the x86_64 API 35 emulator the guest now reaches the real Roblox sign-in
+screen, opens the username form and accepts keyboard input. The first working
+run needed two host-side fixes: `DETECT_SCREEN_CAPTURE` is required by Roblox's
+activity on Android 14+, and Roblox's widget/WorkManager startup calls
+`AppWidgetManager` with `com.roblox.client` while the process UID is Ginger's.
+That throws `SecurityException: Package com.roblox.client does not belong to
+<uid>` on a background thread; `GingerApplication` logs and ignores only that
+package-ownership failure instead of letting the default handler kill the game.
+Widgets, jobs and boot receivers are nonessential to rendering.
 
 The combined loader is deliberate: `System.load` records the caller's class
 loader. Loading `libroblox.so` from a Ginger class would make JNI `FindClass`
@@ -107,10 +117,11 @@ frame was rendered unless C6 actually happens.
 
 C5 is a VirtualApp-style host, but it attaches the target activity directly to
 the guest activity's window token instead of replacing an `ActivityClientRecord`.
-That is enough for Android to accept the target window; it is not enough to
-guarantee Roblox's own package/process checks pass. If a check fails, the guest
-activity prints the exception and the separate `:crash` activity shows the stack
-trace. C6 is only reported after `PixelCopy` returns a real frame.
+That is enough for Android to accept the target window. On the emulator C6
+`PixelCopy` still reports `pending` for the GameActivity `SurfaceView` even while
+the Roblox UI is visible and interactive, so C6 is a diagnostic rather than the
+success criterion. If a real check fails, the guest activity prints the
+exception and the separate `:crash` activity shows the stack trace.
 
 ## What this deliberately does not do
 
