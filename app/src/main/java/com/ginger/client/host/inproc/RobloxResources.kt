@@ -19,6 +19,7 @@ object RobloxResources {
         val assets: AssetManager,
         val appInfo: ApplicationInfo,
         val cookies: List<Int>,
+        val source: String,
     )
 
     fun create(context: Context, pkg: RobloxPackage): Result {
@@ -32,18 +33,12 @@ object RobloxResources {
             @Suppress("DEPRECATION")
             pm.getApplicationInfo(RobloxPackage.PACKAGE, PackageManager.GET_META_DATA)
         }
-        // Preferred: let the system build Roblox's Resources. It knows about every split
-        // (density/language/ABI), applies the right configuration, and keeps the object
-        // in sync with display changes. Hand-built AssetManagers miss all of that.
-        val system = runCatching { pm.getResourcesForApplication(appInfo) }.getOrNull()
-        if (system != null) {
-            return Result(system, system.assets, appInfo, emptyList())
-        }
+        // Build from every installed APK. getResourcesForApplication() can omit split
+        // resources on some Android releases; the theme id resolved but a string id
+        // did not, which is exactly the failure this avoids.
         val assets = AssetManager::class.java.getDeclaredConstructor().newInstance()
         val add = AssetManager::class.java.getDeclaredMethod("addAssetPath", String::class.java).apply { isAccessible = true }
         val cookies = pkg.apks.map { apk -> (add.invoke(assets, apk.absolutePath) as? Int) ?: 0 }
-        // addAssetPath returns 0 when the APK could not be opened. Fail loudly here
-        // instead of letting Roblox crash later on a missing resource id.
         check(cookies.firstOrNull()?.let { it != 0 } == true) { "AssetManager could not open ${pkg.baseApk}" }
         val metrics = DisplayMetrics().also { it.setTo(context.resources.displayMetrics) }
         val config = Configuration(context.resources.configuration)
@@ -51,6 +46,7 @@ object RobloxResources {
             AssetManager::class.java, DisplayMetrics::class.java, Configuration::class.java,
         ).apply { isAccessible = true }
         val resources = ctor.newInstance(assets, metrics, config)
-        return Result(resources, assets, appInfo, cookies)
+        val source = "built from ${pkg.apks.size} APK(s), cookies=$cookies"
+        return Result(resources, assets, appInfo, cookies, source)
     }
 }

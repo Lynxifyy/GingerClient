@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.content.res.Resources
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Binder
@@ -71,6 +72,9 @@ class RobloxGuest(
         // the native registrations point at the first copy.
         val loader = prepared.loader ?: error("C3 did not create the combined Roblox class loader")
         val resources = guestStep("building Roblox resources") { RobloxResources.create(host, pkg) }
+        onStep("C5: resources ${resources.source}")
+        val stringProbe = runCatching { resources.resources.getString(0x7f1200b2) }.getOrNull()
+        onStep("C5: string 0x7f1200b2 ${if (stringProbe != null) "resolved" else "missing"}")
         val kotlin = runCatching { Class.forName("kotlin.text.StringsKt", false, loader) }.getOrNull()
         onStep("C5: Kotlin stdlib ${if (kotlin != null) "resolved" else "not resolved"}")
         val guestContext = RobloxContext(host, loader, resources.resources, resources.appInfo)
@@ -108,6 +112,7 @@ class RobloxGuest(
         val token = host.window.attributes.token ?: Binder()
         guestStep("Activity.attach") { attachActivity(activity, guestContext, instr, token, app, intent, info) }
         target = activity
+        ensureActivityResources(activity, guestContext, resources.resources)
         // ActivityThread.performLaunchActivity calls setTheme() right after attach and
         // before onCreate. Without it the activity runs on the default theme, and any
         // AppCompat/Material base class throws "You need to use a Theme.AppCompat theme"
@@ -135,6 +140,32 @@ class RobloxGuest(
         lp.packageName = RobloxPackage.PACKAGE
         showDecor(activity, decor, lp)
         probeFrame(decor)
+    }
+
+    /**
+     * ContextThemeWrapper caches its own Resources. Some Android releases do not
+     * adopt the Context passed to Activity.attach, leaving the activity reading
+     * Ginger's resource table. Roblox then fails on its own string ids even though
+     * its theme id resolved in the guest Resources. Pin the activity to the guest
+     * table explicitly.
+     */
+    private fun ensureActivityResources(activity: Activity, context: Context, target: Resources) {
+        val current = runCatching { activity.resources }.getOrNull()
+        onStep("C5: activity resources ${if (current === target) "Roblox" else "host"}")
+        if (current === target) return
+        runCatching {
+            val method = android.view.ContextThemeWrapper::class.java
+                .getDeclaredMethod("attachBaseContext", Context::class.java)
+            method.isAccessible = true
+            method.invoke(activity, context)
+        }
+        runCatching {
+            val field = android.view.ContextThemeWrapper::class.java.getDeclaredField("mResources")
+            field.isAccessible = true
+            field.set(activity, target)
+        }
+        val repaired = runCatching { activity.resources }.getOrNull()
+        onStep("C5: activity resources repaired to ${if (repaired === target) "Roblox" else "host (still wrong)"}")
     }
 
     /** Log what the activity is going to run on, so a theme/superclass mismatch is visible before onCreate. */
