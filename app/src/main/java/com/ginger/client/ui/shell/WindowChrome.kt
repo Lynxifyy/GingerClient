@@ -70,6 +70,14 @@ fun ApplyWindowChrome(fullscreen: Boolean) {
             if (event == Lifecycle.Event.ON_RESUME) activity?.applyImmersive(fullscreen)
         }
         lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer) }
+        // The system re-shows the bars after its immersive hint or a transient swipe; re-apply.
+        val focus = android.view.ViewTreeObserver.OnWindowFocusChangeListener { hasFocus ->
+            if (hasFocus) activity?.applyImmersive(fullscreen)
+        }
+        view.viewTreeObserver.addOnWindowFocusChangeListener(focus)
+        onDispose {
+            lifecycle.removeObserver(observer)
+            view.viewTreeObserver.removeOnWindowFocusChangeListener(focus)
+        }
     }
 }

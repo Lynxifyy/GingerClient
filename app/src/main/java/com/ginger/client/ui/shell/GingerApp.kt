@@ -36,7 +36,7 @@ fun GingerApp(state: AppState) {
                         GameScreen(state)
                     } else {
                         val outer = Modifier.fillMaxSize()
-                            .then(if (settings.fullscreen) Modifier else Modifier.systemBarsPadding())
+                            .windowInsetsPadding(WindowInsets.systemGestures.union(WindowInsets.navigationBars))
                             .padding(8.dp)
                         when (settings.navPosition) {
                             "right" -> Row(outer) { MainContent(state, settings, Modifier.weight(1f)); SideRail(state, settings, right = true) }

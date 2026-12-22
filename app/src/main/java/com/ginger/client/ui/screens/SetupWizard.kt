@@ -109,7 +109,11 @@ fun SetupWizard(state: AppState) {
         }
     }
 
-    Column(Modifier.fillMaxSize().background(GColor.Bg).padding(horizontal = 22.dp, vertical = 18.dp)) {
+    Column(
+        Modifier.fillMaxSize().background(GColor.Bg)
+            .windowInsetsPadding(WindowInsets.systemGestures.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom))
+            .padding(horizontal = 22.dp, vertical = 18.dp),
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             GingerMark(34.dp)
             Spacer(Modifier.width(12.dp))
