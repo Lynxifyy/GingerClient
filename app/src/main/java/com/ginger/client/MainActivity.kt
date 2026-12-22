@@ -62,6 +62,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         state.setFrameReporting(false)
+        // Whatever the debounced writer still holds goes to disk now: this process may
+        // not be resumed again.
+        state.settingsRepo.flush()
         super.onPause()
     }
 
