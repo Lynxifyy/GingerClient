@@ -252,6 +252,10 @@ void ApplyStyle() {
 void Init() { Build(); ApplyStyle(); ImGui::GetIO().IniFilename = nullptr; }
 void SetOpen(bool o) { g_open.store(o, std::memory_order_relaxed); }
 bool IsOpen() { return g_open.load(std::memory_order_relaxed); }
+static std::atomic<float> g_shown{0.f};
+bool MenuVisible() {
+    return IsOpen() || g_shown.load(std::memory_order_relaxed) > 0.004f;
+}
 
 void Render(float dw, float dh) {
     ImGuiIO& io = ImGui::GetIO();
@@ -271,6 +275,7 @@ void Render(float dw, float dh) {
     }
 
     float open = Anim(ImGui::GetID("menu_open"), g_open.load(std::memory_order_relaxed) ? 1.f : 0.f, 12.f);
+    g_shown.store(open, std::memory_order_relaxed);
     if (open < 0.004f) return;
 
     const ImVec2 size(fminf(dw - 40, 880), fminf(dh - 30, 480));
