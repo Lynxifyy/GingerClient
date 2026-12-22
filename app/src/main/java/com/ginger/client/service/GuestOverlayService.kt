@@ -96,8 +96,11 @@ class GuestOverlayService : Service() {
                     val dx = (event.rawX - downX).toInt()
                     val dy = (event.rawY - downY).toInt()
                     if (kotlin.math.abs(dx) > dp(6) || kotlin.math.abs(dy) > dp(6)) dragged = true
-                    lp.x = startX + dx
-                    lp.y = startY + dy
+                    // FLAG_LAYOUT_NO_LIMITS lets the button be dragged past every edge, where
+                    // it cannot be grabbed again. Keep it fully on screen.
+                    val metrics = resources.displayMetrics
+                    lp.x = (startX + dx).coerceIn(0, (metrics.widthPixels - size).coerceAtLeast(0))
+                    lp.y = (startY + dy).coerceIn(0, (metrics.heightPixels - size).coerceAtLeast(0))
                     runCatching { windowManager.updateViewLayout(holder, lp) }
                     true
                 }

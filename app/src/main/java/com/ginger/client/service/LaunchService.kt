@@ -21,16 +21,27 @@ class LaunchService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        val power = getSystemService(PowerManager::class.java)
-        wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "GingerClient::engine").apply {
-            setReferenceCounted(false)
-            acquire()
-        }
+        wakeLock = getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "GingerClient::engine")
+            .apply { setReferenceCounted(false) }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForeground(NOTIFICATION_ID, buildNotification())
+        holdWakeLock()
         return START_STICKY
+    }
+
+    /**
+     * Bounded, and re-armed on every start. An unbounded lock held by a service that never
+     * stops is a battery bug on a phone that is supposed to be for low-end devices.
+     */
+    private fun holdWakeLock() {
+        val lock = wakeLock ?: return
+        runCatching {
+            if (lock.isHeld) lock.release()
+            lock.acquire(WAKE_LOCK_TIMEOUT_MS)
+        }
     }
 
     override fun onDestroy() {
@@ -57,5 +68,6 @@ class LaunchService : Service() {
     companion object {
         private const val CHANNEL_ID = "ginger.engine"
         private const val NOTIFICATION_ID = 0x61
+        private const val WAKE_LOCK_TIMEOUT_MS = 30L * 60L * 1000L
     }
 }
