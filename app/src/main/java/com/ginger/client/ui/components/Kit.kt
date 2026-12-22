@@ -121,9 +121,10 @@ fun GChip(text: String, selected: Boolean, onClick: () -> Unit) {
 /** Segmented switch, like "Filters | Fitting room". The selected segment slides. */
 @Composable
 fun SegTabs(items: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
-    var w by remember { mutableFloatStateOf(1f) }
+    var w by remember { mutableFloatStateOf(0f) }
     val density = androidx.compose.ui.platform.LocalDensity.current.density
-    val seg = (w / density - 6f) / items.size
+    if (items.isEmpty()) return
+    val seg = ((w / density - 6f) / items.size).coerceAtLeast(0f)
     val x by animateDpAsState(seg.dp * selected, quick(), label = "seg")
     Box(modifier.height(34.dp).clip(RoundedCornerShape(10.dp)).background(GColor.Field).onWidthChanged { w = it.toFloat().coerceAtLeast(1f) }.padding(3.dp)) {
         Box(Modifier.offset(x = x).width(seg.dp).fillMaxHeight().clip(RoundedCornerShape(8.dp)).background(GColor.CardHi))
@@ -144,7 +145,13 @@ fun GField(value: String, onChange: (String) -> Unit, modifier: Modifier = Modif
         if (icon != null) { Icon(icon, null, Modifier.size(16.dp), tint = GColor.Low); Spacer(Modifier.width(8.dp)) }
         Box(Modifier.weight(1f)) {
             if (value.isEmpty()) Text(hint, style = GType.Body.copy(color = GColor.Low))
-            BasicTextField(value, onChange, singleLine = true, textStyle = (if (mono) GType.Mono else GType.Body), cursorBrush = SolidColor(LocalAccent.current.color))
+            // Without fillMaxWidth the field is only as wide as its text, so taps to the
+            // right of a short value never focused it.
+            BasicTextField(
+                value, onChange, Modifier.fillMaxWidth(), singleLine = true,
+                textStyle = (if (mono) GType.Mono else GType.Body).copy(color = GColor.Text),
+                cursorBrush = SolidColor(LocalAccent.current.color),
+            )
         }
     }
 }

@@ -26,7 +26,9 @@ import androidx.compose.ui.unit.sp
 import com.ginger.client.data.RobloxApi
 import com.ginger.client.ui.components.*
 import com.ginger.client.ui.theme.*
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /** Experience icon from the public thumbnails API, or tinted initials while loading or offline. */
@@ -92,8 +94,21 @@ fun LuauEditor(value: String, onChange: (String) -> Unit, modifier: Modifier = M
 }
 
 @Composable
-fun rememberHostAccess(host: com.ginger.client.host.RobloxHost): State<com.ginger.client.host.HostAccess> =
-    produceState(host.access(), host) { while (true) { value = host.access(); kotlinx.coroutines.delay(1000) } }
+fun rememberHostAccess(host: com.ginger.client.host.RobloxHost): State<com.ginger.client.host.HostAccess> {
+    val access = remember(host) { mutableStateOf(host.access()) }
+    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    // Shizuku's binder was pinged every second even in the background. Poll only while
+    // the screen is actually in front of the user.
+    LaunchedEffect(host, owner) {
+        owner.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+            while (true) {
+                access.value = host.access()
+                delay(1500)
+            }
+        }
+    }
+    return access
+}
 
 /** Explains what embedded mode still needs and offers the next step. Hidden when it is ready or switched off. */
 @Composable

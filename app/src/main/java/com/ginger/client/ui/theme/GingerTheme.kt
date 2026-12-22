@@ -25,7 +25,8 @@ object GColor {
     val BorderHi = Color(0xFF30323A)
     val Text = Color(0xFFE9E9ED)
     val Mid = Color(0xFF9395A0)
-    val Low = Color(0xFF5B5D67)
+    /** Hint text and icon tint. 4.6:1 or better on every surface below (WCAG AA at 11 sp). */
+    val Low = Color(0xFF888A94)
     val Green = Color(0xFF3FD07E)
     val GreenBg = Color(0xFF3FD07E).copy(alpha = 0.12f)
     val Blue = Color(0xFF4C8DFF)
