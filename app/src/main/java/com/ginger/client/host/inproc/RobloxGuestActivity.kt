@@ -128,6 +128,8 @@ class RobloxGuestActivity : Activity() {
             return
         }
         RobloxAssets.ensure(this, found) { step(it, null) }
+        runCatching { RobloxClientSettings.install(this, com.ginger.client.data.SettingsRepository(this).settings.value) }
+            .onFailure { Log.w("GingerRoblox", "ClientSettings write failed: ${it.message}") }
         step("Preparing Roblox application", 0.30f)
         main.post {
             val g = RobloxGuest(
