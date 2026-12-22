@@ -91,7 +91,13 @@ class RobloxHost(context: Context) {
             if (code == REQUEST_CODE) { Shizuku.removeRequestPermissionResultListener(l); onPermissionResult(result == PackageManager.PERMISSION_GRANTED) }
         }
         Shizuku.addRequestPermissionResultListener(l)
-        Shizuku.requestPermission(REQUEST_CODE)
+        // A throwing request (dead binder, Shizuku killed mid-dialog) used to leave the
+        // listener registered for the life of the process.
+        runCatching { Shizuku.requestPermission(REQUEST_CODE) }
+            .onFailure {
+                Shizuku.removeRequestPermissionResultListener(l)
+                onPermissionResult(false)
+            }
     }
 
     // ---------- session ----------
@@ -194,17 +200,30 @@ class RobloxHost(context: Context) {
     fun sendTouch(ev: MotionEvent, viewWidth: Int, viewHeight: Int) {
         val svc = service ?: return
         val id = display?.display?.displayId ?: return
-        if (viewWidth <= 0 || viewHeight <= 0) return
+        if (viewWidth <= 0 || viewHeight <= 0 || displayWidth <= 0 || displayHeight <= 0) return
         val copy = MotionEvent.obtain(ev)
         copy.transform(Matrix().apply { setScale(displayWidth.toFloat() / viewWidth, displayHeight.toFloat() / viewHeight) })
-        input.execute { runCatching { svc.injectMotion(copy, id) }.onFailure { copy.recycle() } }
+        // The copy used to be recycled only when injection failed, so every successful
+        // touch leaked one MotionEvent from the pool.
+        val submitted = runCatching {
+            input.execute {
+                try {
+                    runCatching { svc.injectMotion(copy, id) }
+                } finally {
+                    copy.recycle()
+                }
+            }
+        }
+        if (submitted.isFailure) copy.recycle()
     }
 
     fun sendKey(keyCode: Int) {
         val svc = service ?: return
         val id = display?.display?.displayId ?: return
-        input.execute {
-            runCatching { svc.injectKey(keyCode, KeyEvent.ACTION_DOWN, id); svc.injectKey(keyCode, KeyEvent.ACTION_UP, id) }
+        runCatching {
+            input.execute {
+                runCatching { svc.injectKey(keyCode, KeyEvent.ACTION_DOWN, id); svc.injectKey(keyCode, KeyEvent.ACTION_UP, id) }
+            }
         }
     }
 
@@ -224,6 +243,8 @@ class RobloxHost(context: Context) {
         stop()
         connection?.let { runCatching { Shizuku.unbindUserService(args, it, true) } }
         connection = null; service = null
+        input.shutdownNow()
+        scope.cancel()
     }
 
     companion object {

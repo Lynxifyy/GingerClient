@@ -26,6 +26,7 @@ import com.ginger.client.data.ProfileMetas
 import com.ginger.client.data.Settings
 import com.ginger.client.data.SettingsRepository
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -349,7 +350,20 @@ class AppState(context: Context) {
             launchMode = s.launchMode,
         )
         scope.launch {
-            val ok = bridge.launch(options) { event ->
+            // A launch that never reports back (missing activity, dead binder) left the
+            // button disabled with no way out. The watchdog only reports; a slow embedded
+            // boot that finishes later still flips the state to Launched.
+            val guard = launch {
+                delay(LAUNCH_WATCHDOG_MS)
+                if (launchState is LaunchState.Running) {
+                    val reason = "Launch did not finish within ${LAUNCH_WATCHDOG_MS / 1000} seconds."
+                    lastError = reason
+                    launchState = LaunchState.Failed
+                    appendLaunchLog(reason, launchProgress, error = true)
+                }
+            }
+            val ok = runCatching {
+                bridge.launch(options) { event ->
                 when (event) {
                     is LaunchEvent.Progress -> {
                         launchStep = event.step
@@ -371,8 +385,18 @@ class AppState(context: Context) {
                         }
                     }
                 }
+                }
+            }.getOrElse { t ->
+                val reason = "Launch failed: ${t.message ?: t.javaClass.simpleName}"
+                lastError = reason
+                appendLaunchLog(reason, launchProgress, error = true)
+                false
             }
-            if (!ok && launchState is LaunchState.Running) launchState = LaunchState.Failed
+            guard.cancel()
+            if (!ok && launchState is LaunchState.Running) {
+                if (lastError == null) lastError = "Launch did not start."
+                launchState = LaunchState.Failed
+            }
         }
     }
 
@@ -452,6 +476,11 @@ class AppState(context: Context) {
         setFrameReporting(false)
         bridge.stop()
         host.shutdown()
+    }
+
+    private companion object {
+        /** Longer than a cold embedded boot on a low-end phone, short enough to fail visibly. */
+        const val LAUNCH_WATCHDOG_MS = 180_000L
     }
 }
 
