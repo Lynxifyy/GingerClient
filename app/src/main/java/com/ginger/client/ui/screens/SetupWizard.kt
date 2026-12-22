@@ -233,9 +233,18 @@ private fun UiPage(
     onFullscreen: (Boolean) -> Unit, onAccent: (String) -> Unit, onBackground: (String) -> Unit,
 ) {
     Page("Make it yours", "These controls are live and can be changed later from Settings.") {
+        val densityNames = mapOf("compact" to "Compact", "comfortable" to "Comfortable", "spacious" to "Spacious")
+        val densityKeys = densityNames.entries.associate { (k, v) -> v to k }
         Panel(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(horizontal = 14.dp)) {
-                SettingRow("Density") { GSelect(density, listOf("Compact", "Comfortable", "Spacious"), onDensity, Modifier.width(150.dp)) }
+                // The stored value is lowercase; offering the capitalised names and storing them
+                // as-is made the choice fail validation and silently revert to Comfortable.
+                SettingRow("Density") {
+                    GSelect(
+                        densityNames[density] ?: "Comfortable", densityNames.values.toList(),
+                        { v -> onDensity(densityKeys[v] ?: "comfortable") }, Modifier.width(150.dp),
+                    )
+                }
                 SettingRow("Navigation") { GSelect(navPosition.replaceFirstChar { it.uppercase() }, listOf("Left", "Right", "Top", "Bottom"), { onNav(it.lowercase()) }, Modifier.width(130.dp)) }
                 SettingRow("Navigation labels") { GToggle(navLabels, onLabels) }
                 SettingRow("Fullscreen", "Hide system bars and draw under the cutout", last = true) { GToggle(fullscreen, onFullscreen) }
@@ -276,7 +285,11 @@ private fun PerformancePage(
             }
         }
         Row { Text("Frame cap", style = GType.Body, modifier = Modifier.weight(1f)); Text("${fpsCap.toInt()} fps", style = GType.Mid) }
-        GSlider(fpsCap, { onCap(it) }, Modifier.fillMaxWidth(), 30f..144f)
+        GSlider(
+            fpsCap.coerceIn(Settings.FPS_CAP_MIN.toFloat(), Settings.FPS_CAP_MAX.toFloat()),
+            { onCap(it) }, Modifier.fillMaxWidth(),
+            Settings.FPS_CAP_MIN.toFloat()..Settings.FPS_CAP_MAX.toFloat(),
+        )
         Text("These are caps and budgets, not promises. Actual frame rate depends on the device, thermal state, and the experience.", style = GType.Label.copy(color = GColor.Low))
     }
 }
