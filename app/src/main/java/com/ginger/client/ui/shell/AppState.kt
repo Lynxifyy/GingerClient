@@ -19,6 +19,7 @@ import com.ginger.client.data.LuauModule
 import com.ginger.client.data.RobloxAccount
 import com.ginger.client.data.RobloxAccountStore
 import com.ginger.client.data.RobloxApi
+import com.ginger.client.data.RobloxCookieStore
 import com.ginger.client.data.ModuleStore
 import com.ginger.client.data.ProfileMeta
 import com.ginger.client.data.ProfileMetas
@@ -56,6 +57,7 @@ class AppState(context: Context) {
     val moduleStore = ModuleStore(context)
     val experienceStore = ExperienceStore(context)
     val accountStore = RobloxAccountStore(context)
+    val cookieStore = RobloxCookieStore(context)
     val engine = Engine()
     val host = com.ginger.client.host.RobloxHost(context)
     val bridge: ClientBridge = RealClientBridge(context, engine, settingsRepo, moduleStore, host)
@@ -114,6 +116,8 @@ class AppState(context: Context) {
     var accountLoading by mutableStateOf(false)
         private set
     var accountError by mutableStateOf<String?>(null)
+        private set
+    var signInOpen by mutableStateOf(false)
         private set
     var inprocReport by mutableStateOf<String?>(null)
 
@@ -186,22 +190,38 @@ class AppState(context: Context) {
         }
     }
 
-    fun linkAccount(input: String) {
-        val clean = input.trim()
-        if (clean.isEmpty()) { accountError = "Enter a Roblox username or user id."; return }
+    /** Open Ginger's secure Roblox sign-in WebView. */
+    fun openSignIn() { signInOpen = true; accountError = null }
+
+    fun closeSignIn() { signInOpen = false }
+
+    /**
+     * Validate a `.ROBLOSECURITY` session and replace the public-only cache with the
+     * authenticated account: real description, favorites, social links and counters.
+     */
+    fun signInWithCookie(rawCookie: String) {
+        val cookie = RobloxApi.cleanCookie(rawCookie)
+        if (cookie.isBlank()) { accountError = "Roblox did not return a session."; return }
         accountLoading = true
         accountError = null
         scope.launch {
-            val id = withContext(Dispatchers.IO) { RobloxApi.userIdFor(clean) }
-            val profile = id?.let { withContext(Dispatchers.IO) { RobloxApi.userProfile(it) } }
+            val profile = withContext(Dispatchers.IO) { RobloxApi.account(cookie) }
             if (profile == null) {
-                accountError = "No public Roblox account matched \"$clean\"."
+                accountError = "Roblox rejected that session. Sign in again."
+                cookieStore.clear()
             } else {
+                cookieStore.save(cookie)
                 account = profile
                 accountStore.save(profile)
+                signInOpen = false
             }
             accountLoading = false
         }
+    }
+
+    fun refreshAccount() {
+        val cookie = cookieStore.load() ?: return
+        signInWithCookie(cookie)
     }
 
     fun probeInProcess() {
@@ -214,6 +234,7 @@ class AppState(context: Context) {
     fun unlinkAccount() {
         account = null
         accountError = null
+        cookieStore.clear()
         accountStore.clear()
     }
 
@@ -252,6 +273,7 @@ class AppState(context: Context) {
 
     init {
         refreshModules()
+        if (cookieStore.load() != null) refreshAccount()
     }
 
     fun refreshModules() {

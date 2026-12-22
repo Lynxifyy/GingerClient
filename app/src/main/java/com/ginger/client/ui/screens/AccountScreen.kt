@@ -1,8 +1,11 @@
 package com.ginger.client.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -16,12 +19,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.ginger.client.data.ProfileMeta
 import com.ginger.client.data.RobloxAccount
 import com.ginger.client.data.RobloxApi
+import com.ginger.client.data.SocialLink
 import com.ginger.client.ui.components.*
 import com.ginger.client.ui.shell.*
 import com.ginger.client.ui.theme.*
@@ -36,101 +42,229 @@ import java.util.Locale
  * Local launch profiles plus the public Roblox account linked to this device.
  * Roblox sign-in itself stays inside the Roblox app; Ginger never sees a password or cookie.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AccountScreen(state: AppState) {
-    var tab by remember { mutableIntStateOf(0) }
     var adding by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<String?>(null) }
     val s = state.settings
-    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Panel(Modifier.weight(1f).fillMaxHeight()) {
-            LazyVerticalGrid(
-                GridCells.Adaptive(220.dp), Modifier.fillMaxSize().padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                items(s.profileList, key = { it }) { name ->
-                    val meta = s.profile(name)
-                    GCard(Modifier.fillMaxWidth().animateItem(), selected = name == s.profileId, onClick = { state.updateSettings { it.copy(profileId = name) } }) {
-                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            ProfileAvatar(name, meta.color, meta.icon, 40.dp)
-                            Column(Modifier.weight(1f)) {
-                                Text(name, style = GType.Title)
-                                Text(meta.note.ifBlank { "Launch profile" }, style = GType.Mid, maxLines = 1)
-                            }
-                            if (name == s.profileId) Tag("Active")
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        RobloxAccountPanel(state)
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Launch profiles", style = GType.Title)
+                Text("Performance and Luau settings applied when Roblox starts.", style = GType.Mid)
+            }
+            GButton("New profile", { adding = true }, icon = GI.Plus, height = 34.dp)
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            s.profileList.forEach { name ->
+                val meta = s.profile(name)
+                GCard(Modifier.width(230.dp), selected = name == s.profileId, onClick = { state.updateSettings { it.copy(profileId = name) } }) {
+                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        ProfileAvatar(name, meta.color, meta.icon, 40.dp)
+                        Column(Modifier.weight(1f)) {
+                            Text(name, style = GType.Title)
+                            Text(meta.note.ifBlank { "Launch profile" }, style = GType.Mid, maxLines = 1)
                         }
-                    }
-                }
-                item {
-                    GCard(Modifier.fillMaxWidth(), onClick = { adding = true }) {
-                        Row(Modifier.padding(12.dp).height(40.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(GI.Plus, null, Modifier.size(18.dp), tint = GColor.Mid); Text("New profile", style = GType.Body.copy(color = GColor.Mid))
-                        }
+                        if (name == s.profileId) Tag("Active")
                     }
                 }
             }
         }
-        SidePanel(320.dp) {
-            SegTabs(listOf("Profile", "Roblox"), tab, { tab = it }, Modifier.fillMaxWidth())
-            if (tab == 0) {
-                val meta = s.profile(s.profileId)
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    ProfileAvatar(s.profileId, meta.color, meta.icon, 48.dp)
-                    Column(Modifier.weight(1f)) {
-                        Text(s.profileId, style = GType.Title)
-                        Text(meta.note.ifBlank { "Active launch profile" }, style = GType.Mid, maxLines = 2)
-                    }
+        val meta = s.profile(s.profileId)
+        GCard(Modifier.fillMaxWidth().height(78.dp)) {
+            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                ProfileAvatar(s.profileId, meta.color, meta.icon, 44.dp)
+                Column(Modifier.weight(1f)) {
+                    Text("${s.profileId} · active", style = GType.Title)
+                    Text("Quality ${s.quality} · ${if (s.fpsUnlock) "FPS unlocked" else "${s.fpsCap} fps"} · Luau ${if (s.luauMods) "on" else "off"}", style = GType.Mid)
                 }
-                HDivider()
-                Column {
-                    InfoRow("Quality", s.quality)
-                    InfoRow("Frame cap", if (s.fpsUnlock) "Unlocked" else "${s.fpsCap} fps")
-                    InfoRow("Luau mods", if (s.luauMods) "On" else "Off", last = true)
-                }
-                Spacer(Modifier.weight(1f))
-                GButton("Customize profile", { editing = s.profileId }, Modifier.fillMaxWidth(), GI.Palette, BtnKind.Primary, height = 38.dp)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    GButton("Duplicate", { state.duplicateProfile(s.profileId) }, Modifier.weight(1f), GI.Copy)
-                    GButton("Delete", { state.removeProfile(s.profileId) }, Modifier.weight(1f), GI.Trash, BtnKind.Danger, enabled = s.profileList.size > 1)
-                }
-            } else {
-                RobloxAccountPanel(state)
+                GButton("Customize", { editing = s.profileId }, icon = GI.Palette, height = 32.dp)
+                GButton("Duplicate", { state.duplicateProfile(s.profileId) }, icon = GI.Copy, height = 32.dp)
+                GButton("Delete", { state.removeProfile(s.profileId) }, icon = GI.Trash, kind = BtnKind.Danger, enabled = s.profileList.size > 1, height = 32.dp)
             }
         }
+    }
+
+    if (state.signInOpen) {
+        RobloxSignInDialog(
+            onCookie = { state.signInWithCookie(it) },
+            onDismiss = { state.closeSignIn() },
+        )
     }
     if (adding) ProfileEditor(state, null) { adding = false }
     editing?.let { old -> ProfileEditor(state, old) { editing = null } }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ColumnScope.RobloxAccountPanel(state: AppState) {
     val account = state.account
-    if (account == null) {
-        Text("Linked Roblox account", style = GType.Title)
-        Text(
-            "Roblox keeps its session private, so Ginger cannot read the account signed into the Roblox app. Link the same username here and Ginger will show its public profile, description and exact join date.",
-            style = GType.Mid,
-        )
-        var input by remember { mutableStateOf("") }
-        GField(input, { input = it }, Modifier.fillMaxWidth(), "Username or user id")
-        state.accountError?.let { Text(it, style = GType.Label.copy(color = GColor.Amber)) }
-        GButton("Link account", { state.linkAccount(input) }, Modifier.fillMaxWidth(), GI.Account, BtnKind.Primary, enabled = !state.accountLoading, height = 38.dp)
-        if (state.accountLoading) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            CircularProgressIndicator(Modifier.size(14.dp), color = LocalAccent.current.color, strokeWidth = 2.dp)
-            Text("Looking up Roblox...", style = GType.Mid)
+    Panel(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            if (account == null) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Box(Modifier.size(64.dp).clip(CircleShape).background(GColor.Card), contentAlignment = Alignment.Center) {
+                        Icon(GI.Account, null, Modifier.size(30.dp), tint = GColor.Mid)
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text("Roblox account", style = GType.Title.copy(fontSize = 18.sp))
+                        Text("Sign in once on roblox.com. Ginger then shows your real profile, favorites, social links and counts without asking for a username.", style = GType.Mid)
+                    }
+                    GButton("Sign in", { state.openSignIn() }, icon = GI.Account, kind = BtnKind.Primary, enabled = !state.accountLoading, height = 38.dp)
+                }
+                if (state.accountLoading) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(14.dp), color = LocalAccent.current.color, strokeWidth = 2.dp)
+                    Text("Validating Roblox session...", style = GType.Mid)
+                }
+                state.accountError?.let { Text(it, style = GType.Label.copy(color = GColor.Amber)) }
+                return@Column
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                AvatarImage(account, 72.dp)
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(account.displayName.ifBlank { account.username }, style = GType.Title.copy(fontSize = 20.sp), maxLines = 1)
+                        if (account.verified) Verified()
+                    }
+                    Text("@${account.username}", style = GType.Mid)
+                    Text("ID ${account.userId} · joined ${shortDate(account.created)}", style = GType.Label.copy(color = GColor.Low))
+                }
+                Tag("Signed in")
+                GButton("Refresh", { state.refreshAccount() }, icon = GI.Refresh, enabled = !state.accountLoading, height = 32.dp)
+                GButton("Sign out", { state.unlinkAccount() }, icon = GI.Logout, kind = BtnKind.Danger, height = 32.dp)
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                StatTile("Friends", account.friendCount.toString(), Modifier.weight(1f))
+                StatTile("Followers", account.followerCount.toString(), Modifier.weight(1f))
+                StatTile("Favorite games", account.favorites.size.toString(), Modifier.weight(1f))
+                StatTile("Social links", account.socialLinks.size.toString(), Modifier.weight(1f))
+            }
+
+            if (state.accountLoading) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(14.dp), color = LocalAccent.current.color, strokeWidth = 2.dp)
+                Text("Refreshing Roblox account...", style = GType.Mid)
+            }
+            state.accountError?.let { Text(it, style = GType.Label.copy(color = GColor.Amber)) }
+
+            HDivider()
+            Text("About", style = GType.Label)
+            Text(account.description.ifBlank { "This account has no public description." }, style = GType.Mid, maxLines = 8)
+
+            if (account.socialLinks.isNotEmpty()) {
+                HDivider()
+                Text("Social links", style = GType.Label)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    account.socialLinks.forEach { SocialChip(it) }
+                }
+            }
+
+            HDivider()
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Favorite games", style = GType.Label, modifier = Modifier.weight(1f))
+                Text("From your Roblox favorites", style = GType.Label.copy(color = GColor.Low))
+            }
+            if (account.favorites.isEmpty()) {
+                Text("No public favorites found for this account.", style = GType.Mid)
+            } else {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    account.favorites.take(10).forEach { game ->
+                        GCard(Modifier.width(156.dp), onClick = {
+                            state.selectExperience(
+                                com.ginger.client.data.Experience(game.placeId, game.name, game.creator, universeId = game.universeId),
+                            )
+                            state.go(Tab.Launch)
+                        }) {
+                            Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Thumb(game.name, Modifier.fillMaxWidth().height(78.dp), 18, universeId = game.universeId)
+                                Text(game.name, style = GType.Body.copy(fontSize = 12.sp), maxLines = 2)
+                                Text(game.creator.ifBlank { "Roblox" }, style = GType.Label.copy(color = GColor.Low), maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            }
         }
-        Spacer(Modifier.weight(1f))
-        RobloxAppInfo(state)
-    } else {
-        RobloxProfile(account)
-        state.accountError?.let { Text(it, style = GType.Label.copy(color = GColor.Amber)) }
-        Spacer(Modifier.weight(1f))
-        GButton("Refresh profile", { state.linkAccount(account.username) }, Modifier.fillMaxWidth(), GI.Refresh, enabled = !state.accountLoading)
-        GButton("Unlink", { state.unlinkAccount() }, Modifier.fillMaxWidth(), GI.Logout, BtnKind.Danger)
-        HDivider()
-        RobloxAppInfo(state)
     }
 }
+
+@Composable
+private fun AvatarImage(account: RobloxAccount, size: androidx.compose.ui.unit.Dp) {
+    val avatar by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, account.userId) {
+        value = withContext(Dispatchers.IO) { RobloxApi.avatarBitmap(account.avatarUrl)?.asImageBitmap() }
+    }
+    Box(Modifier.size(size).clip(CircleShape).background(GColor.Card), contentAlignment = Alignment.Center) {
+        val a = avatar
+        if (a != null) androidx.compose.foundation.Image(a, account.displayName, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        else Text(account.displayName.take(1).uppercase(), style = GType.Title.copy(fontSize = 24.sp), color = GColor.Mid)
+    }
+}
+
+@Composable
+private fun StatTile(label: String, value: String, modifier: Modifier = Modifier) {
+    Box(modifier.clip(RoundedCornerShape(12.dp)).background(GColor.Field).border(1.dp, GColor.Border, RoundedCornerShape(12.dp)).padding(12.dp)) {
+        Column {
+            Text(value, style = GType.Title.copy(fontSize = 18.sp))
+            Text(label, style = GType.Label.copy(color = GColor.Low))
+        }
+    }
+}
+
+@Composable
+private fun SocialChip(link: SocialLink) {
+    val ctx = LocalContext.current
+    val icon = socialIcon(link.type)
+    val brand = socialColor(link.type)
+    Row(
+        Modifier.clip(RoundedCornerShape(10.dp)).background(GColor.Field).border(1.dp, GColor.Border, RoundedCornerShape(10.dp))
+            .clickable(remember { MutableInteractionSource() }, null) {
+                runCatching {
+                    val url = if (link.url.startsWith("http")) link.url else "https://${link.url}"
+                    ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+            }
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp),
+    ) {
+        if (icon != null) Icon(painterResource(icon), link.type, Modifier.size(16.dp), tint = brand)
+        Text(link.type, style = GType.Body.copy(fontSize = 12.sp))
+    }
+}
+
+private fun socialIcon(type: String): Int? = when (type.lowercase()) {
+    "x", "twitter" -> com.ginger.client.R.drawable.ic_social_x
+    "youtube" -> com.ginger.client.R.drawable.ic_social_youtube
+    "twitch" -> com.ginger.client.R.drawable.ic_social_twitch
+    "discord" -> com.ginger.client.R.drawable.ic_social_discord
+    "facebook" -> com.ginger.client.R.drawable.ic_social_facebook
+    "instagram" -> com.ginger.client.R.drawable.ic_social_instagram
+    "tiktok" -> com.ginger.client.R.drawable.ic_social_tiktok
+    "guilded" -> com.ginger.client.R.drawable.ic_social_guilded
+    else -> null
+}
+
+private fun socialColor(type: String): Color = when (type.lowercase()) {
+    "youtube" -> Color(0xFFFF0000)
+    "twitch" -> Color(0xFF9146FF)
+    "discord" -> Color(0xFF5865F2)
+    "facebook" -> Color(0xFF0866FF)
+    "instagram" -> Color(0xFFFF0069)
+    "tiktok", "x", "twitter" -> Color.White
+    "guilded" -> Color(0xFFF5C400)
+    else -> GColor.Mid
+}
+
+private fun shortDate(iso: String): String = runCatching {
+    DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US).withZone(ZoneId.systemDefault()).format(Instant.parse(iso))
+}.getOrDefault(iso.ifBlank { "Unknown" })
 
 @Composable
 private fun RobloxProfile(account: RobloxAccount) {

@@ -105,19 +105,100 @@ object RobloxApi {
     private val universeByPlace = ConcurrentHashMap<Long, Long>()
     private val placeByUniverse = ConcurrentHashMap<Long, Long>()
 
-    private fun open(url: String): HttpURLConnection? = runCatching {
+    private fun open(url: String, cookie: String? = null): HttpURLConnection? = runCatching {
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 7000; c.readTimeout = 7000
         c.requestMethod = "GET"
         c.setRequestProperty("Accept", "application/json")
         c.setRequestProperty("User-Agent", "GingerClient/0.1 (Android)")
+        cookie?.takeIf { it.isNotBlank() }?.let { c.setRequestProperty("Cookie", ".ROBLOSECURITY=$it") }
         c
     }.getOrNull()
 
-    private fun get(url: String): String? = runCatching {
-        val c = open(url) ?: return null
+    private fun get(url: String, cookie: String? = null): String? = runCatching {
+        val c = open(url, cookie) ?: return null
         if (c.responseCode != 200) null else c.inputStream.bufferedReader().use { it.readText() }
     }.getOrNull()
+
+    fun cleanCookie(raw: String): String =
+        raw.trim().removePrefix(".ROBLOSECURITY=").substringBefore(';').trim()
+
+    /** The cookie's own account. This is the only call that proves the session is live. */
+    fun authenticated(cookie: String): JSONObject? {
+        val value = cleanCookie(cookie)
+        if (value.isBlank()) return null
+        val body = get("https://users.roblox.com/v1/users/authenticated", value) ?: return null
+        return runCatching { JSONObject(body) }.getOrNull()
+    }
+
+    /** The authenticated user's profile description is private to that session. */
+    fun ownDescription(cookie: String): String {
+        val value = cleanCookie(cookie)
+        val body = get("https://users.roblox.com/v1/description", value) ?: return ""
+        return runCatching { JSONObject(body).optString("description", "") }.getOrDefault("")
+    }
+
+    fun friendsCount(userId: Long): Int =
+        get("https://friends.roblox.com/v1/users/$userId/friends/count")
+            ?.let { runCatching { JSONObject(it).optInt("count", 0) }.getOrNull() } ?: 0
+
+    fun followersCount(userId: Long): Int =
+        get("https://friends.roblox.com/v1/users/$userId/followers/count")
+            ?.let { runCatching { JSONObject(it).optInt("count", 0) }.getOrNull() } ?: 0
+
+    fun favoriteGames(userId: Long): List<FavoriteGame> {
+        val body = get("https://games.roblox.com/v2/users/$userId/favorite/games?limit=10&sortOrder=Desc") ?: return emptyList()
+        val arr = runCatching { JSONObject(body).optJSONArray("data") }.getOrNull() ?: return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val root = o.optJSONObject("rootPlace")
+                val universe = o.optLong("id", 0L)
+                if (universe == 0L) continue
+                add(FavoriteGame(universe, root?.optLong("id", 0L) ?: 0L, o.optString("name", "Experience"), o.optJSONObject("creator")?.optString("name").orEmpty()))
+            }
+        }
+    }
+
+    /** Social links are private metadata, so this needs the same session cookie. */
+    fun socialLinks(userId: Long, cookie: String): List<SocialLink> {
+        val value = cleanCookie(cookie)
+        val endpoints = listOf(
+            "https://users.roblox.com/v1/users/$userId/social-links",
+            "https://accountsettings.roblox.com/v1/users/$userId/social-links",
+        )
+        for (url in endpoints) {
+            val body = get(url, value) ?: continue
+            val arr = runCatching { JSONObject(body).optJSONArray("data") }.getOrNull() ?: continue
+            val links = buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val type = o.optString("type").ifBlank { o.optString("name") }
+                    val link = o.optString("url").ifBlank { o.optString("value") }
+                    if (type.isNotBlank() && link.isNotBlank()) add(SocialLink(type, link))
+                }
+            }
+            if (links.isNotEmpty()) return links
+        }
+        return emptyList()
+    }
+
+    /** Builds the complete account from the live session plus public counters. */
+    fun account(cookie: String): RobloxAccount? {
+        val value = cleanCookie(cookie)
+        val me = authenticated(value) ?: return null
+        val id = me.optLong("id", 0L)
+        if (id == 0L) return null
+        val public = userProfile(id) ?: return null
+        return public.copy(
+            description = ownDescription(value).ifBlank { public.description },
+            verified = me.optBoolean("hasVerifiedBadge", public.verified),
+            friendCount = friendsCount(id),
+            followerCount = followersCount(id),
+            favorites = favoriteGames(id),
+            socialLinks = socialLinks(id, value),
+        )
+    }
 
     private fun postJson(url: String, body: String): String? = runCatching {
         val c = URL(url).openConnection() as HttpURLConnection
@@ -234,6 +315,7 @@ object RobloxApi {
             description = o.optString("description", ""),
             created = o.optString("created", ""),
             avatarUrl = avatarUrl(userId),
+            verified = o.optBoolean("hasVerifiedBadge", false),
         )
     }
 

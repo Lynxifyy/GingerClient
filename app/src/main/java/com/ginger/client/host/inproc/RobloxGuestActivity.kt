@@ -159,6 +159,14 @@ class RobloxGuestActivity : Activity() {
             onOpenLogcat = { mini.open() },
             onOpenRoblox = { openRobloxNormally() },
             onExit = { finish() },
+            onPauseGame = {
+                g.pause()
+                g.setBlur(18f * resources.displayMetrics.density)
+            },
+            onResumeGame = {
+                g.setBlur(0f)
+                g.resume()
+            },
         ).also { it.install() }
     }
 

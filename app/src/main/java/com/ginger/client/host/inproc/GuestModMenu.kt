@@ -6,6 +6,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -40,6 +41,8 @@ class GuestModMenu(
     private val onOpenLogcat: () -> Unit,
     private val onOpenRoblox: () -> Unit,
     private val onExit: () -> Unit,
+    private val onPauseGame: () -> Unit = {},
+    private val onResumeGame: () -> Unit = {},
 ) {
     private val main = Handler(Looper.getMainLooper())
     private val settingsRepo = SettingsRepository(activity)
@@ -47,6 +50,12 @@ class GuestModMenu(
     private var engine: Engine? = null
     private var root: FrameLayout? = null
     private var panel: View? = null
+    private var ring: GuestRingMenu? = null
+    private var launcher: View? = null
+    private var hudFps: TextView? = null
+    private var launcherStats: TextView? = null
+    private var ringShown = false
+    private var panelSection = -1
     private var statsText: TextView? = null
     private var moduleBox: LinearLayout? = null
     private var frameLabel: TextView? = null
@@ -74,13 +83,52 @@ class GuestModMenu(
             setPadding(dp(8), dp(8), dp(8), dp(8))
             contentDescription = "Ginger mod menu"
             alpha = 0.92f
-            setOnClickListener { toggle() }
+            setOnClickListener { Log.i("GingerMod", "icon click"); toggle() }
+            setOnLongClickListener { Log.i("GingerMod", "icon long click"); showRing(); true }
         }
         overlay.addView(button, FrameLayout.LayoutParams(dp(52), dp(52), Gravity.TOP or Gravity.END).apply {
             topMargin = dp(16)
             marginEnd = dp(14)
         })
-        panel = buildPanel().also {
+        val hud = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(9), dp(5), dp(10), dp(5))
+            background = rounded(0xB8121316.toInt(), 14)
+            setOnClickListener { Log.i("GingerMod", "hud click"); showRing() }
+        }
+        hud.addView(ImageView(activity).apply {
+            setImageResource(R.drawable.ginger_silhouette)
+            setColorFilter(ACCENT)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }, LinearLayout.LayoutParams(dp(18), dp(18)))
+        hud.addView(text("Ginger", 11f, Color.WHITE, bold = true).apply { setPadding(dp(6), 0, dp(8), 0) })
+        hudFps = text("-- fps", 10f, 0xFFB8B9C2.toInt()).apply { setPadding(0, 0, dp(8), 0) }
+        hud.addView(hudFps)
+        hud.addView(text("hold", 9f, 0xFFE8803A.toInt(), bold = true))
+        overlay.addView(hud, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(32), Gravity.TOP or Gravity.START).apply {
+            topMargin = dp(16); marginStart = dp(14)
+        })
+        ring = GuestRingMenu(
+            activity,
+            listOf(
+                RingItem("Performance", "FPS + governor", 0xFFE8803A.toInt()),
+                RingItem("Visuals", "shaders + scale", 0xFF4C8DFF.toInt()),
+                RingItem("Luau", "modules", 0xFF3FD07E.toInt()),
+                RingItem("Launcher", "pause + blur", 0xFFB58CFF.toInt()),
+            ),
+            onPick = { index ->
+                hideRing()
+                if (index == 3) showLauncher() else openPanel(index)
+            },
+            onDismiss = { hideRing() },
+        ).apply { visibility = View.GONE }
+        overlay.addView(ring, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        panel = buildPanel(-1).also {
+            it.visibility = View.GONE
+            overlay.addView(it, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        }
+        launcher = buildLauncher().also {
             it.visibility = View.GONE
             overlay.addView(it, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         }
@@ -103,22 +151,66 @@ class GuestModMenu(
     }
 
     private fun toggle() {
-        isOpen = !isOpen
-        panel?.visibility = if (isOpen) View.VISIBLE else View.GONE
-        if (isOpen) {
-            ensureEngine()
-            refreshStats()
-            main.removeCallbacks(tick)
-            main.post(tick)
+        if (isOpen) close() else openPanel(-1)
+    }
+
+    private fun openPanel(section: Int) {
+        hideLauncher()
+        hideRing()
+        panelSection = section
+        panel?.let { root?.removeView(it) }
+        panel = buildPanel(section).also {
+            root?.addView(it, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         }
+        isOpen = true
+        panel?.visibility = View.VISIBLE
+        ensureEngine()
+        refreshStats()
+        main.removeCallbacks(tick)
+        main.post(tick)
     }
 
     private fun close() {
+        closePanelOnly()
+        hideRing()
+    }
+
+    private fun closePanelOnly() {
         isOpen = false
         panel?.visibility = View.GONE
     }
 
-    private fun buildPanel(): View {
+    private fun showRing() {
+        Log.i("GingerMod", "showRing")
+        closePanelOnly()
+        launcher?.visibility = View.GONE
+        ringShown = true
+        ring?.visibility = View.VISIBLE
+        ring?.open()
+    }
+
+    private fun hideRing() {
+        ringShown = false
+        val r = ring ?: return
+        r.close()
+        main.postDelayed({ if (!ringShown) r.visibility = View.GONE }, 190)
+    }
+
+    private fun showLauncher() {
+        closePanelOnly()
+        hideRing()
+        launcher?.visibility = View.VISIBLE
+        onPauseGame()
+        refreshStats()
+    }
+
+    private fun hideLauncher() {
+        if (launcher?.visibility != View.VISIBLE) return
+        launcher?.visibility = View.GONE
+        onResumeGame()
+    }
+
+    private fun buildPanel(section: Int): View {
         val scrim = FrameLayout(activity).apply {
             setBackgroundColor(0x99000000.toInt())
             isClickable = true
@@ -130,13 +222,18 @@ class GuestModMenu(
             setPadding(dp(18), dp(16), dp(18), dp(14))
             isClickable = true
         }
-        val cardLp = FrameLayout.LayoutParams(dp(340), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER).apply {
+        scrim.addView(card, FrameLayout.LayoutParams(dp(340), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER).apply {
             leftMargin = dp(16); rightMargin = dp(16)
-        }
-        scrim.addView(card, cardLp)
+        })
 
+        val label = when (section) {
+            0 -> "Performance"
+            1 -> "Visuals"
+            2 -> "Luau modules"
+            else -> "Ginger mod menu"
+        }
         card.addView(row(
-            text("Ginger mod menu", 18f, Color.WHITE, bold = true),
+            text(label, 18f, Color.WHITE, bold = true),
             text("host-side", 11f, ACCENT, bold = true).apply { setPadding(dp(8), dp(2), dp(8), dp(2)); background = rounded(0x22E8803A, 8) },
             spacer(),
             text("Close", 12f, 0xFFB8B9C2.toInt()).apply { setPadding(dp(8), dp(6), dp(8), dp(6)); setOnClickListener { close() } },
@@ -153,82 +250,92 @@ class GuestModMenu(
         card.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(370)))
 
         val s = settingsRepo.settings.value
-        body.addView(section("Performance"))
-        body.addView(toggle("FPS unlock", s.fpsUnlock) { v ->
-            update { it.copy(fpsUnlock = v) }
-            engine?.setTargetFps(if (v) 0 else s.fpsCap)
-            engine?.setSetting("unlock_fps", if (v) 1.0 else 0.0)
-        })
-        body.addView(toggle("Adaptive resolution", s.adaptive) { v ->
-            update { it.copy(adaptive = v) }
-            engine?.setSetting("adaptive_scale", if (v) 1.0 else 0.0)
-        })
-        body.addView(toggle("Thermal guard", s.thermalGuard) { v ->
-            update { it.copy(thermalGuard = v) }
-            engine?.setSetting("thermal_guard", if (v) 1.0 else 0.0)
-        })
-        body.addView(toggle("Host shaders", s.shaders) { v ->
-            update { it.copy(shaders = v) }
-            engine?.setSetting("shaders", if (v) 1.0 else 0.0)
-        })
+        val performance = section < 0 || section == 0
+        val visuals = section < 0 || section == 1
+        val modules = section < 0 || section == 2
 
-        body.addView(section("Frame cap"))
-        capLabel = text("${s.fpsCap} fps", 12f, Color.WHITE)
-        body.addView(row(capLabel!!))
-        body.addView(SeekBar(activity).apply {
-            max = 114
-            progress = (s.fpsCap - 30).coerceIn(0, 114)
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
-                    if (!fromUser) return
-                    val cap = 30 + progress
-                    capLabel?.text = "$cap fps"
-                    update { it.copy(fpsCap = cap) }
-                    engine?.setTargetFps(cap)
-                }
-                override fun onStartTrackingTouch(bar: SeekBar?) = Unit
-                override fun onStopTrackingTouch(bar: SeekBar?) = Unit
+        if (performance) {
+            body.addView(section("Performance"))
+            body.addView(toggle("FPS unlock", s.fpsUnlock) { v ->
+                update { it.copy(fpsUnlock = v) }
+                engine?.setTargetFps(if (v) 0 else s.fpsCap)
+                engine?.setSetting("unlock_fps", if (v) 1.0 else 0.0)
             })
-        })
+            body.addView(section("Frame cap"))
+            capLabel = text("${s.fpsCap} fps", 12f, Color.WHITE)
+            body.addView(row(capLabel!!))
+            body.addView(SeekBar(activity).apply {
+                max = 330
+                progress = (s.fpsCap - 30).coerceIn(0, 330)
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
+                        if (!fromUser) return
+                        val cap = 30 + progress
+                        capLabel?.text = "$cap fps"
+                        update { it.copy(fpsCap = cap) }
+                        engine?.setTargetFps(cap)
+                    }
+                    override fun onStartTrackingTouch(bar: SeekBar?) = Unit
+                    override fun onStopTrackingTouch(bar: SeekBar?) = Unit
+                })
+            })
 
-        body.addView(section("Quality"))
-        val qualities = listOf("Potato", "Low", "Balanced", "Ultra")
-        val quality = Spinner(activity).apply {
-            adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, qualities)
-            setSelection(qualities.indexOf(s.quality).coerceAtLeast(0))
-            setOnItemSelectedListener(object : android.widget.AdapterView.OnItemSelectedListener {
-                override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
-                    update { it.copy(quality = qualities[position]) }
-                    engine?.setSetting("quality_tier", position.toDouble())
-                }
-                override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+            body.addView(section("Quality"))
+            val qualities = listOf("Potato", "Low", "Balanced", "Ultra")
+            body.addView(Spinner(activity).apply {
+                adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, qualities)
+                setSelection(qualities.indexOf(s.quality).coerceAtLeast(0))
+                setOnItemSelectedListener(object : android.widget.AdapterView.OnItemSelectedListener {
+                    override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                        update { it.copy(quality = qualities[position]) }
+                        engine?.setSetting("quality_tier", position.toDouble())
+                    }
+                    override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+                })
+            })
+
+            body.addView(section("Resolution scale"))
+            frameLabel = text("${(s.resolutionScale * 100).toInt()}%", 12f, Color.WHITE)
+            body.addView(frameLabel)
+            body.addView(SeekBar(activity).apply {
+                max = 50
+                progress = ((s.resolutionScale - 0.5f) * 100).toInt().coerceIn(0, 50)
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
+                        if (!fromUser) return
+                        val scale = 0.5f + progress / 100f
+                        frameLabel?.text = "${(scale * 100).toInt()}%"
+                        update { it.copy(resolutionScale = scale) }
+                        engine?.setSetting("resolution_scale", scale.toDouble())
+                    }
+                    override fun onStartTrackingTouch(bar: SeekBar?) = Unit
+                    override fun onStopTrackingTouch(bar: SeekBar?) = Unit
+                })
             })
         }
-        body.addView(quality)
 
-        body.addView(section("Resolution scale"))
-        frameLabel = text("${(s.resolutionScale * 100).toInt()}%", 12f, Color.WHITE)
-        body.addView(frameLabel)
-        body.addView(SeekBar(activity).apply {
-            max = 50
-            progress = ((s.resolutionScale - 0.5f) * 100).toInt().coerceIn(0, 50)
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
-                    if (!fromUser) return
-                    val scale = 0.5f + progress / 100f
-                    frameLabel?.text = "${(scale * 100).toInt()}%"
-                    update { it.copy(resolutionScale = scale) }
-                    engine?.setSetting("resolution_scale", scale.toDouble())
-                }
-                override fun onStartTrackingTouch(bar: SeekBar?) = Unit
-                override fun onStopTrackingTouch(bar: SeekBar?) = Unit
+        if (visuals) {
+            body.addView(section("Visuals"))
+            body.addView(toggle("Host shaders", s.shaders) { v ->
+                update { it.copy(shaders = v) }
+                engine?.setSetting("shaders", if (v) 1.0 else 0.0)
             })
-        })
+            body.addView(toggle("Adaptive resolution", s.adaptive) { v ->
+                update { it.copy(adaptive = v) }
+                engine?.setSetting("adaptive_scale", if (v) 1.0 else 0.0)
+            })
+            body.addView(toggle("Thermal guard", s.thermalGuard) { v ->
+                update { it.copy(thermalGuard = v) }
+                engine?.setSetting("thermal_guard", if (v) 1.0 else 0.0)
+            })
+        }
 
-        body.addView(section("Luau modules"))
-        moduleBox = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-        body.addView(moduleBox)
-        populateModules()
+        if (modules) {
+            body.addView(section("Luau modules"))
+            moduleBox = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+            body.addView(moduleBox)
+            populateModules()
+        }
 
         body.addView(section("Actions"))
         body.addView(row(
@@ -239,6 +346,64 @@ class GuestModMenu(
             smallButton("Open Roblox") { close(); onOpenRoblox() },
             smallButton("Exit host") { close(); onExit() },
         ))
+        return scrim
+    }
+
+    private fun buildLauncher(): View {
+        val scrim = FrameLayout(activity).apply {
+            setBackgroundColor(0x44000000)
+            isClickable = true
+        }
+        val card = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(18), dp(20), dp(16))
+            background = glass(0xD9121316.toInt(), 24)
+            isClickable = true
+        }
+        scrim.addView(card, FrameLayout.LayoutParams(dp(380), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER).apply {
+            leftMargin = dp(18); rightMargin = dp(18)
+        })
+        card.addView(row(
+            text("Ginger launcher", 22f, Color.WHITE, bold = true),
+            spacer(),
+            text("paused in place", 10f, 0xFFB58CFF.toInt(), bold = true).apply { setPadding(dp(8), dp(3), dp(8), dp(3)); background = rounded(0x223A2A5C, 8) },
+        ))
+        card.addView(text("Roblox stays on this screen. The game is paused and blurred behind a real glass layer, so you can use launcher controls without losing the session.", 11f, 0xFF9395A0.toInt()).apply {
+            setPadding(0, dp(6), 0, dp(12))
+        })
+        launcherStats = text("engine starting…", 11f, 0xFFB8B9C2.toInt()).apply { setPadding(0, 0, 0, dp(10)) }
+        card.addView(launcherStats)
+        card.addView(section("Quick performance"))
+        val s = settingsRepo.settings.value
+        card.addView(toggle("FPS unlock", s.fpsUnlock) { v ->
+            update { it.copy(fpsUnlock = v) }
+            engine?.setTargetFps(if (v) 0 else s.fpsCap)
+            engine?.setSetting("unlock_fps", if (v) 1.0 else 0.0)
+        })
+        card.addView(toggle("Host shaders", s.shaders) { v ->
+            update { it.copy(shaders = v) }
+            engine?.setSetting("shaders", if (v) 1.0 else 0.0)
+        })
+        card.addView(toggle("Adaptive resolution", s.adaptive) { v ->
+            update { it.copy(adaptive = v) }
+            engine?.setSetting("adaptive_scale", if (v) 1.0 else 0.0)
+        })
+        card.addView(section("While Roblox is paused"))
+        card.addView(row(
+            smallButton("Launch log") { onOpenLog() },
+            smallButton("Logcat") { onOpenLogcat() },
+        ))
+        card.addView(row(
+            smallButton("Open Roblox") { onOpenRoblox() },
+            smallButton("Exit host") { onExit() },
+        ))
+        card.addView(Button(activity).apply {
+            text = "Resume game"
+            textSize = 13f
+            setTextColor(0xFF16100B.toInt())
+            background = rounded(ACCENT, 12)
+            setOnClickListener { hideLauncher() }
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46)).apply { topMargin = dp(12) })
         return scrim
     }
 
@@ -284,9 +449,14 @@ class GuestModMenu(
 
     private fun refreshStats() {
         val e = engine
-        if (e == null || !e.available) return
+        if (e == null || !e.available) {
+            hudFps?.text = "-- fps"
+            launcherStats?.text = "Native engine not built in this APK. Settings still apply."
+            return
+        }
         val s = e.stats.value
-        statsText?.text = buildString {
+        hudFps?.text = "${s.fps.toInt()} fps"
+        val summary = buildString {
             append("FPS ").append(s.fps.toInt())
             append("  ·  frame ").append("%.1f".format(s.frameMs)).append(" ms")
             append("  ·  p95 ").append("%.1f".format(s.p95Ms)).append(" ms")
@@ -295,6 +465,8 @@ class GuestModMenu(
             append("  ·  thermal ").append(s.thermal)
             if (!s.attached) append("\nengine running; waiting for display frames")
         }
+        statsText?.text = summary
+        launcherStats?.text = summary
     }
 
     private fun update(transform: (Settings) -> Settings) {
@@ -360,6 +532,12 @@ class GuestModMenu(
     private fun rounded(color: Int, radius: Int): GradientDrawable = GradientDrawable().apply {
         setColor(color)
         cornerRadius = dp(radius).toFloat()
+    }
+
+    private fun glass(color: Int, radius: Int): GradientDrawable = GradientDrawable().apply {
+        setColor(color)
+        cornerRadius = dp(radius).toFloat()
+        setStroke(dp(1), 0x33FFFFFF)
     }
 
     private fun dp(value: Int): Int = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value.toFloat(), activity.resources.displayMetrics).toInt()
