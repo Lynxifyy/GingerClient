@@ -48,8 +48,10 @@ class RealClientBridge(
     private val host: com.ginger.client.host.RobloxHost,
 ) : ClientBridge {
 
-    override fun robloxInstalled(): Boolean =
-        context.packageManager.getLaunchIntentForPackage(ROBLOX_PACKAGE) != null
+    private fun robloxPackageInstalled(): Boolean =
+        runCatching { context.packageManager.getPackageInfo(ROBLOX_PACKAGE, 0) }.isSuccess
+
+    override fun robloxInstalled(): Boolean = robloxPackageInstalled()
 
     override fun robloxVersion(): String? =
         runCatching { context.packageManager.getPackageInfo(ROBLOX_PACKAGE, 0).versionName }.getOrNull()
@@ -159,7 +161,13 @@ class RealClientBridge(
             val link = Intent(Intent.ACTION_VIEW, android.net.Uri.parse("roblox://placeId=$placeId")).setPackage(ROBLOX_PACKAGE)
             if (link.resolveActivity(context.packageManager) != null) return link
         }
+        // Some package-manager builds return null for getLaunchIntentForPackage when the
+        // launcher entry is an activity-alias. The alias is stable across Roblox versions.
         return context.packageManager.getLaunchIntentForPackage(ROBLOX_PACKAGE)
+            ?: Intent(Intent.ACTION_MAIN)
+                .setClassName(ROBLOX_PACKAGE, "com.roblox.client.startup.LauncherAliasMain")
+                .addCategory(Intent.CATEGORY_LAUNCHER)
+                .takeIf { robloxPackageInstalled() }
     }
 
     override fun stop() {

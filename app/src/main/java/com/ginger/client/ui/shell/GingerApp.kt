@@ -28,27 +28,31 @@ fun GingerApp(state: AppState) {
             val background = if (settings.background == "gradient") {
                 Brush.verticalGradient(listOf(Color(0xFF1A120D), GColor.Bg, Color(0xFF08090B)))
             } else SolidColor(GColor.Bg)
-            Box(Modifier.fillMaxSize().background(background)) {
-                if (state.tab == Tab.Game) {
-                    GameScreen(state)
-                } else {
-                    val outer = Modifier.fillMaxSize()
-                        .then(if (settings.fullscreen) Modifier else Modifier.systemBarsPadding())
-                        .padding(8.dp)
-                    when (settings.navPosition) {
-                        "right" -> Row(outer) { MainContent(state, settings, Modifier.weight(1f)); SideRail(state, settings, right = true) }
-                        "top" -> Column(outer) { TopNav(state, settings); MainContent(state, settings, Modifier.weight(1f).fillMaxWidth(), showTopBar = false) }
-                        "bottom" -> Column(outer) { MainContent(state, settings, Modifier.weight(1f).fillMaxWidth()); BottomNav(state, settings) }
-                        else -> Row(outer) { SideRail(state, settings); MainContent(state, settings, Modifier.weight(1f)) }
+            if (!settings.setupComplete) {
+                SetupWizard(state)
+            } else {
+                Box(Modifier.fillMaxSize().background(background)) {
+                    if (state.tab == Tab.Game) {
+                        GameScreen(state)
+                    } else {
+                        val outer = Modifier.fillMaxSize()
+                            .then(if (settings.fullscreen) Modifier else Modifier.systemBarsPadding())
+                            .padding(8.dp)
+                        when (settings.navPosition) {
+                            "right" -> Row(outer) { MainContent(state, settings, Modifier.weight(1f)); SideRail(state, settings, right = true) }
+                            "top" -> Column(outer) { TopNav(state, settings); MainContent(state, settings, Modifier.weight(1f).fillMaxWidth(), showTopBar = false) }
+                            "bottom" -> Column(outer) { MainContent(state, settings, Modifier.weight(1f).fillMaxWidth()); BottomNav(state, settings) }
+                            else -> Row(outer) { SideRail(state, settings); MainContent(state, settings, Modifier.weight(1f)) }
+                        }
                     }
+                    InfoWindow(state.infoOpen, state.bridge.robloxVersion() ?: "not installed", state.engine.buildInfo()) { state.infoOpen = false }
+                    BrandSplash(settings.fullscreen)
+                    LaunchProgressOverlay(state)
                 }
-                InfoWindow(state.infoOpen, state.bridge.robloxVersion() ?: "not installed", state.engine.buildInfo()) { state.infoOpen = false }
-                BrandSplash(settings.fullscreen)
-                LaunchProgressOverlay(state)
             }
         }
     }
-    BackHandler(enabled = state.infoOpen || state.canBack || state.tab == Tab.Game) {
+    BackHandler(enabled = settings.setupComplete && (state.infoOpen || state.canBack || state.tab == Tab.Game)) {
         when {
             state.infoOpen -> state.infoOpen = false
             state.tab == Tab.Game -> state.host.sendKey(android.view.KeyEvent.KEYCODE_BACK)

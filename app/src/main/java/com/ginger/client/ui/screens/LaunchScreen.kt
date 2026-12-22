@@ -168,7 +168,7 @@ private fun ColumnScope.PerfPanel(state: AppState) {
     val tick by state.engine.tickMs.collectAsStateWithLifecycle()
     val frames by state.engine.frameMs.collectAsStateWithLifecycle()
     val samples = if (stats.attached) frames else tick
-    val target = 1000f / s.effectiveCap.coerceAtLeast(30)
+    val target = if (s.effectiveCap <= 0) 0f else 1000f / s.effectiveCap
     Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
         Column { Text("${stats.fps.toInt()}", style = GType.Title.copy(fontSize = 26.sp)); Text(if (stats.attached) "display fps" else "engine fps", style = GType.Label) }
         Column { Text("%.1f".format(stats.frameMs), style = GType.Title.copy(fontSize = 26.sp, color = GColor.Green)); Text("frame ms", style = GType.Label) }

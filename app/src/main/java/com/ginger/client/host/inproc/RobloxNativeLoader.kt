@@ -53,7 +53,22 @@ object RobloxNativeLoader {
     @Volatile private var loadedCache: NativeLoadReport? = null
 
     private fun samePackage(cached: PreparedLibraries, pkg: RobloxPackage): Boolean =
-        cached.abi == pkg.abi && cached.libDir?.path?.contains("/${pkg.versionCode}/") == true
+        cached.abi == pkg.abi && (
+            cached.libDir?.absolutePath == pkg.nativeDir?.absolutePath ||
+                cached.libDir?.path?.contains("/${pkg.versionCode}/") == true
+            )
+
+    /**
+     * Installed packages keep an executable native library directory. Roblox ships its
+     * libraries there already, so copying 120 MB into Ginger's data directory only adds
+     * minutes of flash I/O on a low-end phone. Use that directory when the ABI is present;
+     * fall back to extraction for split APKs that keep the libraries inside the APK.
+     */
+    private fun installedNativeDir(pkg: RobloxPackage): File? {
+        val dir = pkg.nativeDir ?: return null
+        val main = dir.resolve("libroblox.so")
+        return dir.takeIf { main.isFile && main.canRead() }
+    }
 
     fun prepare(context: Context, pkg: RobloxPackage, onProgress: (String) -> Unit = {}): PreparedLibraries {
         preparedCache?.takeIf { samePackage(it, pkg) }?.let {
@@ -61,8 +76,12 @@ object RobloxNativeLoader {
             return it
         }
         val errors = mutableListOf<String>()
-        onProgress("Extracting ${pkg.abi} libraries")
-        val dir = extract(context, pkg, errors)
+        val direct = installedNativeDir(pkg)
+        val dir = direct ?: run {
+            onProgress("Extracting ${pkg.abi} libraries")
+            extract(context, pkg, errors)
+        }
+        if (direct != null) onProgress("Using installed ${pkg.abi} libraries")
         val libs = dir?.listFiles { f -> f.isFile && f.name.endsWith(".so") }?.sortedBy { it.name }.orEmpty()
         if (libs.none { it.name == "libroblox.so" }) {
             errors += "libroblox.so is not in ${pkg.abi} split"

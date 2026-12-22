@@ -1,37 +1,31 @@
 package com.ginger.client.host.inproc
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.graphics.Color
-import android.graphics.drawable.ClipDrawable
-import android.graphics.drawable.Drawable
-import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
-import android.util.TypedValue
-import android.view.Gravity
 import android.view.View
-import android.view.ViewGroup
 import android.view.WindowManager
-import android.widget.Button
 import android.widget.FrameLayout
-import android.widget.ImageView
-import android.widget.LinearLayout
-import android.widget.ProgressBar
-import android.widget.ScrollView
-import android.widget.TextView
 import android.widget.Toast
-import androidx.core.content.ContextCompat
-import androidx.core.graphics.drawable.DrawableCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import com.ginger.client.R
+import com.ginger.client.host.inproc.launch.GingerFillView
+import com.ginger.client.host.inproc.launch.LP
+import com.ginger.client.host.inproc.launch.LaunchLogScreen
+import com.ginger.client.host.inproc.launch.LaunchLogStore
+import com.ginger.client.host.inproc.launch.LaunchLoadingScreen
+import com.ginger.client.host.inproc.launch.LogLevel
+import com.ginger.client.host.inproc.launch.MiniLogcat
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -41,31 +35,34 @@ import java.util.concurrent.Executors
 /**
  * The no-root in-process entry point.
  *
- * It is a normal activity declared in Ginger's manifest, so Android gives it a
- * valid window token. The guest host then attaches Roblox's game activity to
- * that token with Roblox's dex, resources and Application.
+ * It is a normal activity declared in Ginger's manifest, so Android gives it a valid
+ * window token. The guest host then attaches Roblox's game activity to that token with
+ * Roblox's dex, resources and Application.
+ *
+ * This class only coordinates. What the user sees lives in `host.inproc.launch`:
+ *  - [LaunchLoadingScreen]  the outlined ginger that fills as the launch progresses
+ *  - [LaunchLogScreen]      the structured log, result summary and actions
+ *  - [MiniLogcat]           a floating live logcat panel
  */
 class RobloxGuestActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor { Thread(it, "ginger-guest-boot").apply { isDaemon = true } }
-    private val time = SimpleDateFormat("HH:mm:ss", Locale.US)
-    private lateinit var title: TextView
-    private lateinit var status: TextView
-    private lateinit var detail: TextView
-    private lateinit var percent: TextView
-    private lateinit var progress: ProgressBar
-    private lateinit var fill: ClipDrawable
-    private lateinit var logView: TextView
-    private lateinit var logScroll: ScrollView
-    private lateinit var logPanel: LinearLayout
-    private lateinit var actions: LinearLayout
+    private val stamp = SimpleDateFormat("HH:mm:ss", Locale.US)
+
+    private val store = LaunchLogStore()
+    private lateinit var loading: LaunchLoadingScreen
+    private lateinit var logScreen: LaunchLogScreen
+    private lateinit var mini: MiniLogcat
+
     private var guest: RobloxGuest? = null
-    private var pct = 0f
+    private var modMenu: GuestModMenu? = null
+    @Volatile private var pct = 0f
     private var failed = false
+    private var logVisible = false
     private var placeId: Long? = null
+    private var pkg: RobloxPackage? = null
     private var fallbackLeft = 0
     private var fallbackCancelled = false
-    private lateinit var stayButton: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -78,198 +75,123 @@ class RobloxGuestActivity : Activity() {
     }
 
     private fun buildContent(): View {
-        val root = FrameLayout(this).apply { setBackgroundColor(Color.rgb(10, 11, 15)) }
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(22), dp(22), dp(22), dp(22))
-        }
-        root.addView(row, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        val root = FrameLayout(this).apply { setBackgroundColor(LP.BG_DEEP) }
 
-        logPanel = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(14), dp(14), dp(14))
-            background = rounded(Color.rgb(20, 22, 27), dp(14), Color.rgb(46, 49, 58))
+        loading = LaunchLoadingScreen(this).apply {
+            onOpenLog = { showLog(true) }
+            onOpenLogcat = { mini.open() }
+            onOpenRoblox = { openRobloxNormally() }
+        }
+
+        logScreen = LaunchLogScreen(this, store).apply {
             visibility = View.GONE
+            setHeader("Launch log", "Roblox · in-process host")
+            setStatus(LaunchLogScreen.Status.RUNNING, "Launching Roblox", "Starting the in-process host…", null)
+            setFacts(deviceFacts(null))
+            onBack = { showLog(false) }
+            onCopy = { cancelFallback(); copyLog() }
+            onShare = { cancelFallback(); shareLog() }
+            onSave = { cancelFallback(); saveLog() }
+            onLogcat = { cancelFallback(); mini.open() }
+            onOpenRoblox = { openRobloxNormally() }
+            onStay = { cancelFallback() }
+            onClose = { finish() }
         }
-        row.addView(logPanel, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.15f).apply { marginEnd = dp(18) })
-        logPanel.addView(TextView(this).apply {
-            text = "Launch log"
-            setTextColor(Color.WHITE)
-            textSize = 14f
-        })
-        logScroll = ScrollView(this).apply { isFillViewport = true }
-        logView = TextView(this).apply {
-            setTextColor(Color.rgb(190, 195, 205))
-            textSize = 10f
-            typeface = android.graphics.Typeface.MONOSPACE
-            setLineSpacing(0f, 1.12f)
-            setTextIsSelectable(true)
-        }
-        logScroll.addView(logView)
-        logPanel.addView(logScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = dp(10) })
 
-        val center = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
+        mini = MiniLogcat(this) {
+            store.snapshot().map { e -> "${store.time(e)}  ${e.tag.orEmpty().padEnd(4)}  ${e.message}" }
         }
-        row.addView(center, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
 
-        val iconFrame = FrameLayout(this).apply {
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.TRANSPARENT)
-                setStroke(dp(1), Color.argb(90, 255, 255, 255))
-            }
-        }
-        center.addView(iconFrame, LinearLayout.LayoutParams(dp(220), dp(220)))
-        iconFrame.addView(FrameLayout(this).apply {
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setStroke(dp(2), Color.argb(150, 245, 167, 66))
-            }
-        }, FrameLayout.LayoutParams(dp(204), dp(204), Gravity.CENTER))
-        val mark = ContextCompat.getDrawable(this, R.drawable.ginger_mark)
-        val base = tinted(mark, Color.WHITE, 80)
-        iconFrame.addView(ImageView(this).apply {
-            setImageDrawable(base)
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            setPadding(dp(24), dp(24), dp(24), dp(24))
-        }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        val fillDrawable = tinted(mark, Color.rgb(245, 167, 66), 255)
-        fill = ClipDrawable(fillDrawable, Gravity.BOTTOM, ClipDrawable.VERTICAL)
-        iconFrame.addView(ImageView(this).apply {
-            setImageDrawable(fill)
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            setPadding(dp(24), dp(24), dp(24), dp(24))
-        }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        percent = TextView(this).apply {
-            setTextColor(Color.WHITE)
-            textSize = 26f
-            gravity = Gravity.CENTER
-            text = "0%"
-        }
-        iconFrame.addView(percent, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-
-        title = TextView(this).apply {
-            text = "Launching Roblox"
-            setTextColor(Color.WHITE)
-            textSize = 20f
-            gravity = Gravity.CENTER
-        }
-        center.addView(title, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(18) })
-        status = TextView(this).apply {
-            setTextColor(Color.rgb(180, 185, 195))
-            textSize = 13f
-            gravity = Gravity.CENTER
-            text = "Starting in-process Roblox host…"
-        }
-        center.addView(status, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
-        detail = TextView(this).apply {
-            setTextColor(Color.rgb(120, 126, 138))
-            textSize = 10f
-            gravity = Gravity.CENTER
-            text = "No root · no Shizuku · debug host"
-        }
-        center.addView(detail, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) })
-        progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 100
-            progress = 0
-            progressTintList = android.content.res.ColorStateList.valueOf(Color.rgb(245, 167, 66))
-        }
-        center.addView(progress, LinearLayout.LayoutParams(dp(280), dp(6)).apply { topMargin = dp(18) })
-        actions = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            visibility = View.GONE
-        }
-        actions.addView(Button(this).apply {
-            setText("Copy log")
-            setOnClickListener {
-                cancelFallback(null)
-                val clipboard = getSystemService(android.content.ClipboardManager::class.java)
-                clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("Ginger launch log", logView.text))
-                Toast.makeText(this@RobloxGuestActivity, "Launch log copied", Toast.LENGTH_SHORT).show()
-            }
-        })
-        actions.addView(Button(this).apply {
-            setText("Logcat")
-            setOnClickListener { cancelFallback(null); appendLogcat() }
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(8) })
-        actions.addView(Button(this).apply {
-            setText("Open Roblox")
-            setOnClickListener { openRobloxNormally() }
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(8) })
-        stayButton = Button(this).apply {
-            setText("Stay")
-            visibility = View.GONE
-            setOnClickListener { cancelFallback("Auto-open cancelled") }
-        }
-        actions.addView(stayButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(8) })
-        actions.addView(Button(this).apply {
-            setText("Stop")
-            setOnClickListener { finish() }
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(8) })
-        center.addView(actions, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(16) })
+        root.addView(loading, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        root.addView(logScreen, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        root.addView(mini, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         return root
     }
 
+    // ------------------------------------------------------------------ boot
+
     private fun boot(placeId: Long?) {
         step("Reading installed Roblox package", 0.02f)
-        val pkg = RobloxPackage.find(this)
-        if (pkg == null) {
+        val found = RobloxPackage.find(this)
+        if (found == null) {
             fail("Roblox is not installed (com.roblox.client).")
             return
         }
-        val prepared = RobloxNativeLoader.prepare(this, pkg) { step(it, null) }
+        pkg = found
+        main.post {
+            logScreen.setHeader("Launch log", found.label)
+            logScreen.setFacts(deviceFacts(found))
+        }
+        val prepared = RobloxNativeLoader.prepare(this, found) { step(it, null) }
         if (prepared.main == null || prepared.loader == null) {
             fail("C3 failed: ${prepared.errors.firstOrNull() ?: "libroblox.so is missing"}")
             return
         }
+        RobloxAssets.ensure(this, found) { step(it, null) }
         step("Preparing Roblox application", 0.30f)
         main.post {
             val g = RobloxGuest(
                 host = this,
-                pkg = pkg,
+                pkg = found,
                 prepared = prepared,
                 onStep = { step(it, null) },
                 onGate = { name, text -> showGate(name, text) },
             )
             guest = g
-            runCatching { g.attach(placeId) }.onFailure { fail("C5 failed: ${it.summary()}", it) }
+            runCatching { g.attach(placeId) }
+                .onSuccess { installModMenu(g) }
+                .onFailure { fail("C5 failed: ${it.summary()}", it) }
         }
     }
 
+    private fun installModMenu(g: RobloxGuest) {
+        if (!com.ginger.client.data.SettingsRepository(this).settings.value.modMenu) return
+        val decor = g.decorView()
+        val anchor = (decor as? android.view.ViewGroup)
+            ?: findViewById<android.view.ViewGroup>(android.R.id.content)
+            ?: return
+        modMenu = GuestModMenu(
+            activity = this,
+            anchor = anchor,
+            onOpenLog = { showLog(true) },
+            onOpenLogcat = { mini.open() },
+            onOpenRoblox = { openRobloxNormally() },
+            onExit = { finish() },
+        ).also { it.install() }
+    }
+
+    /** Safe from any thread. */
     private fun step(text: String, value: Float?) {
         if (value != null) pct = value.coerceIn(0f, 1f)
         Log.i("GingerRoblox", text)
         stage(text)
+        val snapshot = pct
         main.post {
-            status.text = text
-            progress.progress = (pct * 100).toInt()
-            percent.text = "${(pct * 100).toInt()}%"
-            fill.level = (pct * 10000).toInt()
-            log(text, pct)
+            loading.setProgress(snapshot)
+            loading.setStatus(text)
+            logScreen.setProgress((snapshot * 100).toInt())
+            store.add(text, (snapshot * 100).toInt())
         }
     }
 
     private fun showGate(name: String, text: String) {
         Log.i("GingerRoblox", "$name: $text")
         main.post {
-            status.text = "$name: $text"
-            log("$name: $text", pct)
-            Toast.makeText(this, "$name: $text", Toast.LENGTH_LONG).show()
+            val line = "$name: $text"
+            store.add(line, (pct * 100).toInt())
             if (name == "C6" && text.startsWith("frame captured")) {
                 runCatching { File(filesDir, "inproc-stage.txt").delete() }
                 pct = 1f
-                progress.progress = 100
-                percent.text = "100%"
-                fill.level = 10000
-                status.text = "In-process Roblox frame captured. Back or Stop to exit."
-                detail.text = "C5 + C6 passed"
+                loading.setProgress(1f)
+                loading.setState(GingerFillView.State.DONE)
+                loading.setStatus("In-process Roblox frame captured. Back or Stop to exit.")
+                logScreen.setProgress(100)
+                logScreen.setStatus(LaunchLogScreen.Status.READY, "Roblox is running", "A real frame was captured from the hosted game.", null)
             }
         }
     }
+
+    // ------------------------------------------------------------------ failure
 
     private fun fail(reason: String, error: Throwable? = null) {
         failed = true
@@ -279,7 +201,7 @@ class RobloxGuestActivity : Activity() {
         runCatching {
             File(filesDir, "last-launch-error.txt").writeText(
                 buildString {
-                    appendLine("GingerClient in-process launch failed ${time.format(Date())}")
+                    appendLine("GingerClient in-process launch failed ${stamp.format(Date())}")
                     appendLine("Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) ${Build.MANUFACTURER} ${Build.MODEL}")
                     appendLine(reason)
                     if (trace != null) appendLine(trace)
@@ -287,14 +209,13 @@ class RobloxGuestActivity : Activity() {
             )
         }
         main.post {
-            if (::title.isInitialized) title.text = "Launch failed"
-            if (::status.isInitialized) status.text = reason
-            if (::detail.isInitialized) detail.text = "Copy this log before closing"
-            if (::logPanel.isInitialized) logPanel.visibility = View.VISIBLE
-            if (::actions.isInitialized) actions.visibility = View.VISIBLE
-            log("ERROR: $reason", pct, true)
-            trace?.lineSequence()?.forEach { log(it, pct, true) }
-            Toast.makeText(this, reason, Toast.LENGTH_LONG).show()
+            val percent = (pct * 100).toInt()
+            store.add(reason, percent, LogLevel.ERROR)
+            trace?.lineSequence()?.forEach { store.add(it, percent, LogLevel.ERROR, trace = true) }
+            loading.setState(GingerFillView.State.FAILED)
+            loading.setStatus(reason)
+            logScreen.setStatus(LaunchLogScreen.Status.FAILED, "Launch failed", reason, trace)
+            showLog(true)
             startFallbackCountdown()
         }
     }
@@ -302,18 +223,17 @@ class RobloxGuestActivity : Activity() {
     /**
      * The in-process host is experimental. When it fails, open the installed Roblox the
      * normal way after a short countdown so the launch still ends in Roblox. Any tap on
-     * Copy log / Logcat / Stay cancels the countdown so the log can be read.
+     * Copy / Share / Save / Logcat / Stay cancels the countdown so the log can be read.
      */
     private fun startFallbackCountdown() {
         if (!intent.getBooleanExtra(EXTRA_AUTO_FALLBACK, true) || fallbackCancelled || isFinishing) return
-        if (!::stayButton.isInitialized) return
         fallbackLeft = FALLBACK_SECONDS
-        stayButton.visibility = View.VISIBLE
         val tick = object : Runnable {
             override fun run() {
                 if (fallbackCancelled || isFinishing) return
                 if (fallbackLeft <= 0) { openRobloxNormally(); return }
-                if (::detail.isInitialized) detail.text = "Opening Roblox normally in ${fallbackLeft}s · tap Stay to read the log"
+                loading.setFallbackSeconds(fallbackLeft)
+                logScreen.setFallback(fallbackLeft)
                 fallbackLeft--
                 main.postDelayed(this, 1000)
             }
@@ -321,16 +241,16 @@ class RobloxGuestActivity : Activity() {
         main.post(tick)
     }
 
-    private fun cancelFallback(message: String?) {
+    private fun cancelFallback() {
         if (fallbackCancelled) return
         fallbackCancelled = true
-        if (::stayButton.isInitialized) stayButton.visibility = View.GONE
-        if (message != null && ::detail.isInitialized) detail.text = message
+        loading.setFallbackSeconds(null)
+        logScreen.setFallback(null)
     }
 
     /** Launch the installed Roblox app through its normal entry point (deep link when a place is set). */
     private fun openRobloxNormally() {
-        cancelFallback(null)
+        cancelFallback()
         // The guest changed ActivityThread's bound identity; put it back before starting
         // another activity from this process.
         runCatching { guest?.destroy() }
@@ -351,46 +271,64 @@ class RobloxGuestActivity : Activity() {
             .onFailure { Toast.makeText(this, "Could not start Roblox: ${it.summary()}", Toast.LENGTH_LONG).show() }
     }
 
-    private fun appendLogcat() {
-        io.execute {
-            val text = runCatching {
-                val process = ProcessBuilder("logcat", "-d", "-t", "400")
-                    .redirectErrorStream(true)
-                    .start()
-                process.inputStream.bufferedReader().readText().takeLast(16000)
-                    .ifBlank { "(logcat returned nothing: this device hides it from apps. Use: adb logcat -s GingerRoblox AndroidRuntime DEBUG libc)" }
-            }.getOrElse { "logcat unavailable: ${it.summary()}" }
-            main.post {
-                logView.append("\n--- logcat (own UID only) ---\n$text\n")
-                logScroll.post { logScroll.fullScroll(View.FOCUS_DOWN) }
-            }
+    // ------------------------------------------------------------------ log actions
+
+    private fun deviceFacts(p: RobloxPackage?): List<Pair<String, String>> = buildList {
+        add("Device" to "${Build.MANUFACTURER} ${Build.MODEL}".trim())
+        add("Android" to "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+        if (p != null) {
+            add("Roblox" to "${p.versionName} (${p.versionCode})")
+            add("ABI" to p.abi)
+        }
+    }
+
+    private fun logText(): String {
+        val header = buildList {
+            add("GingerClient launch log")
+            deviceFacts(pkg).forEach { (k, v) -> add("$k: $v") }
+        }
+        return store.plainText(header)
+    }
+
+    private fun copyLog() {
+        getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Ginger launch log", logText()))
+        Toast.makeText(this, "Launch log copied", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun shareLog() {
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "GingerClient launch log")
+            putExtra(Intent.EXTRA_TEXT, logText())
+        }
+        runCatching { startActivity(Intent.createChooser(send, "Share launch log")) }
+            .onFailure { Toast.makeText(this, "Nothing can share text here", Toast.LENGTH_SHORT).show() }
+    }
+
+    private fun saveLog() {
+        val dir = (getExternalFilesDir(null) ?: filesDir).resolve("launch-logs").apply { mkdirs() }
+        val file = File(dir, "launch-${SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())}.txt")
+        runCatching { file.writeText(logText()) }
+            .onSuccess { Toast.makeText(this, "Saved ${file.absolutePath}", Toast.LENGTH_LONG).show() }
+            .onFailure { Toast.makeText(this, "Could not save: ${it.summary()}", Toast.LENGTH_LONG).show() }
+    }
+
+    // ------------------------------------------------------------------ screens
+
+    private fun showLog(show: Boolean) {
+        if (show == logVisible) return
+        logVisible = show
+        if (show) {
+            logScreen.alpha = 0f
+            logScreen.visibility = View.VISIBLE
+            logScreen.animate().alpha(1f).setDuration(180).start()
+        } else {
+            logScreen.animate().alpha(0f).setDuration(140).withEndAction { if (!logVisible) logScreen.visibility = View.GONE }.start()
         }
     }
 
     private fun stage(text: String) {
         runCatching { File(filesDir, "inproc-stage.txt").writeText(text) }
-    }
-
-    private fun log(text: String, value: Float, error: Boolean = false) {
-        if (!::logView.isInitialized) return
-        val p = "${(value * 100).toInt().coerceIn(0, 100).toString().padStart(3)}%"
-        logView.append("${time.format(Date())}  $p  $text\n")
-        if (error) logView.setTextColor(Color.rgb(255, 120, 120))
-        logView.post { logScroll.fullScroll(View.FOCUS_DOWN) }
-    }
-
-    private fun tinted(source: Drawable?, color: Int, alpha: Int): Drawable? {
-        val d = source?.constantState?.newDrawable(resources)?.mutate() ?: return null
-        DrawableCompat.setTint(d, color)
-        d.alpha = alpha
-        return d
-    }
-
-    private fun rounded(color: Int, radius: Int, stroke: Int): GradientDrawable = GradientDrawable().apply {
-        shape = GradientDrawable.RECTANGLE
-        cornerRadius = radius.toFloat()
-        setColor(color)
-        setStroke(1, stroke)
     }
 
     private fun applyImmersive() {
@@ -425,6 +363,9 @@ class RobloxGuestActivity : Activity() {
     }
 
     override fun onDestroy() {
+        main.removeCallbacksAndMessages(null)
+        modMenu?.destroy()
+        modMenu = null
         guest?.destroy()
         guest = null
         io.shutdownNow()
@@ -432,11 +373,15 @@ class RobloxGuestActivity : Activity() {
         super.onDestroy()
     }
 
+    @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        finish()
+        when {
+            modMenu?.isOpen() == true -> modMenu?.closeFromHost()
+            mini.isOpen -> mini.close()
+            logVisible -> showLog(false)
+            else -> finish()
+        }
     }
-
-    private fun dp(v: Int): Int = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
 
     companion object {
         const val EXTRA_PLACE_ID = "ginger.roblox.place"

@@ -48,14 +48,21 @@ fun LaunchProgressOverlay(state: AppState) {
         val accent = LocalAccent.current.color
         val progress by animateFloatAsState(state.launchProgress.coerceIn(0f, 1f), tween(260), label = "launch-progress")
         val failed = state.launchState is LaunchState.Failed
-        BackHandler { if (failed) state.resetLaunch() else state.stopGame() }
-        Row(
-            Modifier.fillMaxSize().background(GColor.Bg.copy(0.985f)).padding(22.dp),
-            horizontalArrangement = Arrangement.spacedBy(20.dp),
-        ) {
-            LaunchLogPanel(state, Modifier.weight(1.15f).fillMaxHeight())
+        var showLog by remember { mutableStateOf(false) }
+        BackHandler { if (showLog) showLog = false else if (failed) state.resetLaunch() else state.stopGame() }
+        if (showLog) {
+            Column(Modifier.fillMaxSize().background(GColor.Bg).padding(18.dp)) {
+                Row(Modifier.fillMaxWidth().height(40.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Launch log", style = GType.Title.copy(fontSize = 16.sp))
+                    Spacer(Modifier.weight(1f))
+                    GButton("Back to loading", { showLog = false }, icon = com.ginger.client.ui.theme.GI.Back, height = 32.dp)
+                }
+                Spacer(Modifier.height(10.dp))
+                LaunchLogPanel(state, Modifier.fillMaxSize())
+            }
+        } else {
             Column(
-                Modifier.weight(1f).fillMaxHeight(),
+                Modifier.fillMaxSize().background(GColor.Bg.copy(0.985f)).padding(22.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
@@ -110,6 +117,8 @@ fun LaunchProgressOverlay(state: AppState) {
                 } else {
                     Text("Back to cancel", style = GType.Label.copy(color = GColor.Low))
                 }
+                Spacer(Modifier.height(10.dp))
+                GButton("Launch log", { showLog = true }, icon = com.ginger.client.ui.theme.GI.Terminal, kind = BtnKind.Ghost)
             }
         }
     }

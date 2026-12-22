@@ -1,0 +1,67 @@
+GingerClient Terms of Use
+
+Last updated: 21 December 2026
+
+PLEASE READ THIS DOCUMENT CAREFULLY. It is a legal agreement between you ("you", "your") and the GingerClient project ("GingerClient", "we", "us", "our"). By installing, launching, or using GingerClient, you confirm that you have read, understood, and agreed to these Terms. If you do not agree, do not install or use GingerClient.
+
+1. WHAT GINGERCLIENT IS
+
+GingerClient is an independent, performance-focused companion application for Android. It provides a native preloader, a local Luau module runtime, device performance controls, a launch log, and a local Studio sandbox for learning and testing Luau code. GingerClient is not a Roblox client, is not endorsed by Roblox Corporation, and is not affiliated with Roblox Corporation or any of its subsidiaries.
+
+Roblox, the Roblox logo, and all Roblox game content are the property of Roblox Corporation and their respective owners. You must have your own lawful Roblox account and must comply with the Roblox Terms of Use and Community Standards at all times.
+
+2. NO INJECTION, NO ANTI-CHEAT BYPASS
+
+GingerClient does not inject scripts into the Roblox process, does not read or modify Roblox memory, does not patch Roblox code, does not bypass anti-cheat, and does not automate gameplay in violation of Roblox rules. The Luau runtime inside GingerClient is a separate sandbox. Scripts executed there do not have access to a live Roblox DataModel, do not run inside Roblox, and cannot change a Roblox experience. Any statement in the user interface that a feature is "host-side" means it affects GingerClient's own process, settings, logs, or local sandbox, not Roblox's game state.
+
+3. YOUR OWN SCRIPTS AND EXPLOITS
+
+You may write your own Luau scripts, modules, or tools. If you create, obtain, or use an exploit, cheat, unauthorized script, executor payload, or other third-party code with GingerClient, or in connection with any game or platform, you do so entirely at your own risk. GingerClient does not author, endorse, supply, or support exploits. We are not responsible for any consequence of your own scripts or exploits, including without limitation: account suspension, account termination, temporary or permanent bans, loss of items, loss of Robux, loss of progress, loss of purchases, device instability, data corruption, legal claims, or any other action taken by Roblox Corporation, a game developer, a platform, an anti-cheat provider, or any other third party. You accept sole responsibility for every script you run and every account you use it with.
+
+4. ACCEPTABLE USE
+
+You agree not to use GingerClient to violate any law, regulation, contract, or third-party right; to harass, threaten, or harm another person; to distribute malware; to attack, overload, or gain unauthorized access to any service; to evade a security control; to infringe intellectual property; or to violate Roblox's Terms of Use, Community Standards, or any game's rules. You agree not to reverse engineer, redistribute, or sell GingerClient except as permitted by its license. You are responsible for keeping your device, account credentials, and local scripts secure.
+
+5. THIRD-PARTY SERVICES AND CONTENT
+
+GingerClient may display public Roblox metadata, thumbnails, experience names, creator names, or links obtained from third-party services. That information is provided for convenience only. We do not control it, do not guarantee that it is accurate or current, and are not responsible for third-party content, availability, pricing, or policies. Your use of Roblox, Shizuku, Android, Google Play services, or any other third-party product is governed by that party's own terms and privacy policy.
+
+6. PRIVACY AND LOCAL DATA
+
+GingerClient is designed to keep its data local. Settings, module files, launch logs, cached metadata, and Studio projects are stored in the app's private storage. GingerClient does not ask for your Roblox password, does not capture Roblox cookies or authentication tokens, and does not upload your account credentials. If you choose to share a launch log, export a file, or open a third-party link, you are responsible for the information you disclose. Crash logs and diagnostics may contain device model, Android version, package version, file paths, or error messages; review them before sharing.
+
+7. NO WARRANTY
+
+GingerClient is provided "as is" and "as available", without warranties of any kind, whether express, implied, statutory, or otherwise, including without limitation warranties of merchantability, fitness for a particular purpose, title, non-infringement, accuracy, availability, security, or uninterrupted operation. We do not warrant that GingerClient will work with every Roblox version, device, Android release, GPU, emulator, or game; that any performance setting will produce a particular frame rate; that any script will run correctly; or that data will never be lost. Performance features are best-effort controls, not guarantees. You use GingerClient at your own risk.
+
+8. LIMITATION OF LIABILITY
+
+To the maximum extent permitted by applicable law, GingerClient and its contributors, maintainers, and distributors will not be liable for any indirect, incidental, special, consequential, exemplary, or punitive damages, or for any loss of profits, revenue, data, goodwill, accounts, purchases, items, progress, or device functionality, arising out of or related to your use of or inability to use GingerClient, even if advised of the possibility of such damages. To the maximum extent permitted by law, our total aggregate liability for all claims relating to GingerClient will not exceed the greater of the amount you paid for GingerClient (if any) or ten United States dollars (USD 10.00). Some jurisdictions do not allow certain exclusions or limitations, so parts of this section may not apply to you; in that case the remaining provisions will apply to the fullest extent permitted.
+
+9. INDEMNITY
+
+You agree to defend, indemnify, and hold harmless GingerClient and its contributors, maintainers, and distributors from and against any claims, liabilities, damages, losses, and expenses, including reasonable legal fees, arising out of or in any way connected with your use of GingerClient, your scripts or exploits, your violation of these Terms, or your violation of any law or third-party right.
+
+10. CHANGES AND TERMINATION
+
+We may update these Terms from time to time. The updated version will be included with a new release and the "Last updated" date will change. Continued use after an update means you accept the updated Terms. We may suspend or discontinue GingerClient or any feature at any time. You may stop using GingerClient at any time by uninstalling it. Sections that by their nature should survive termination, including ownership, disclaimers, limitation of liability, and indemnity, will survive.
+
+11. INTELLECTUAL PROPERTY AND LICENCE
+
+GingerClient's original source code, user interface, artwork, and documentation are owned by their respective contributors and are provided under the licence included with the project. You may not remove copyright or licence notices, misrepresent the project as official Roblox software, or use GingerClient's branding in a way that suggests endorsement. Roblox and all Roblox content remain the property of Roblox Corporation and their respective owners. Nothing in these Terms grants you a licence to Roblox's software, assets, or trademarks.
+
+12. LEGAL COMPLIANCE AND EXPORT
+
+You are responsible for complying with all laws that apply to you, including laws about software, privacy, consumer protection, and online services. You represent that you are legally able to enter into these Terms. If you are a minor, you must have permission from a parent or legal guardian. You agree not to use GingerClient in a country or manner prohibited by applicable law.
+
+13. DISPUTES AND GOVERNING LAW
+
+These Terms are governed by the laws applicable in the contributor's principal place of business, without regard to conflict-of-law rules. Before starting a formal claim, you agree to contact the project maintainers and attempt to resolve the dispute informally for at least thirty days. Nothing in this section prevents either party from seeking urgent injunctive relief where permitted by law. If any provision is found unenforceable, that provision will be limited or removed to the minimum extent necessary, and the remaining provisions will remain in full force.
+
+14. CONTACT
+
+Questions about these Terms can be sent through the project's public issue tracker. Do not include passwords, authentication tokens, or other secrets in a public issue.
+
+15. ACKNOWLEDGEMENT
+
+By checking the box and continuing, you acknowledge that you have read these Terms, understand that GingerClient is an independent companion and not an official Roblox product, understand that GingerClient does not inject into Roblox, and accept full responsibility for any third-party script, exploit, or modification you choose to use and for any effect it has on your Roblox account or any other account.

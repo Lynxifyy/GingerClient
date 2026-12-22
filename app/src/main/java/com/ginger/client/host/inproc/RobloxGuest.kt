@@ -78,6 +78,9 @@ class RobloxGuest(
         val kotlin = runCatching { Class.forName("kotlin.text.StringsKt", false, loader) }.getOrNull()
         onStep("C5: Kotlin stdlib ${if (kotlin != null) "resolved" else "not resolved"}")
         val guestContext = RobloxContext(host, loader, resources.resources, resources.appInfo)
+        val assetsDir = guestContext.getDir("assets", Context.MODE_PRIVATE)
+        val shaderPack = assetsDir.resolve("shaders/shaders_glsles3.pack")
+        onStep("C5: app assets $assetsDir shader=${shaderPack.canRead()} (${shaderPack.length()} bytes)")
         onStep("C5: presenting Roblox package identity")
         presentPackageIdentity(resources.appInfo)
         val instr = guestStep("reading Instrumentation") { instrumentation() }
@@ -99,14 +102,15 @@ class RobloxGuest(
         val activityName = pkg.gameActivity ?: pkg.launcherActivity ?: error("Roblox has no game activity")
         val info = guestStep("reading ActivityInfo") { activityInfo(activityName, resources.appInfo) }
         describeActivity(activityName, loader, info, resources.resources)
-        val intent = Intent(Intent.ACTION_MAIN).apply {
-            setClassName(RobloxPackage.PACKAGE, activityName)
-            addCategory(Intent.CATEGORY_LAUNCHER)
+        val intent = RobloxProtocol.guestIntent(placeId, activityName).apply {
             if (placeId != null) {
-                data = Uri.parse("roblox://placeId=$placeId")
                 putExtra("placeId", placeId)
                 putExtra("com.roblox.client.startup.PlaceId", placeId)
             }
+        }
+        if (placeId != null) {
+            onStep("C5: preparing roblox://placeId=$placeId protocol launch")
+            RobloxProtocol.prepare(loader, intent) { onStep(it) }
         }
         val activity = guestStep("Instrumentation.newActivity($activityName)") { instr.newActivity(loader, activityName, intent) }
         val token = host.window.attributes.token ?: Binder()
@@ -126,6 +130,7 @@ class RobloxGuest(
         guestStep("$activityName.onCreate") { drive(activity, "performCreate", "onCreate") }
         onStep("C5: onStart/onResume")
         guestStep("$activityName.onStart") { drive(activity, "performStart", "onStart") }
+        if (placeId != null) RobloxProtocol.consume(loader) { onStep(it) }
         guestStep("$activityName.onResume") { drive(activity, "performResume", "onResume") }
         val decor = activity.window?.decorView
         if (decor == null) {
@@ -420,6 +425,9 @@ class RobloxGuest(
         val method = Activity::class.java.getDeclaredMethod(name, *types).apply { isAccessible = true }
         method.invoke(activity, *args)
     }
+
+    /** The hosted activity's decor, for host overlays such as the mod button. */
+    fun decorView(): View? = targetDecor
 
     fun pause() {
         runCatching { target?.let { lifecycle(it, "onPause") } }

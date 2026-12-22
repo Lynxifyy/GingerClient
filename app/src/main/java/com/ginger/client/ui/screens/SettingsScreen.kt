@@ -115,6 +115,11 @@ fun SettingsScreen(state: AppState) {
                         SettingRow("In-process host", "No root: load Roblox's dex/resources in Ginger and attach its game activity (experimental)") {
                             GButton("Probe", { state.probeInProcess() }, height = 30.dp)
                         }
+                        SettingRow("Setup", "Replay language, launch mode, UI and terms") {
+                            GButton("Replay", { set { it.copy(setupComplete = false) } }, height = 30.dp)
+                        }
+                        InfoRow("Terms", if (s.tosAcceptedAt > 0L) "accepted" else "not accepted", if (s.tosAcceptedAt > 0L) GColor.Green else GColor.Amber)
+                        InfoRow("Language", s.language)
                         InfoRow("Native engine", if (NativeBridge.available) "online" else "not built", if (NativeBridge.available) GColor.Green else GColor.Amber)
                         InfoRow("Frame source", if (stats.attached) "display vsync" else "engine only")
                         InfoRow("Luau tasks", "${stats.tasks}")

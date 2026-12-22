@@ -36,6 +36,12 @@ data class Settings(
     val showStatusPills: Boolean = true,
     /** JSON object keyed by profile name: {color, icon, note}. */
     val profileMeta: String = "{}",
+    /** First-run setup is complete. */
+    val setupComplete: Boolean = false,
+    /** Selected setup language. Kept even though this build only ships English strings. */
+    val language: String = "English",
+    /** Epoch millis when the terms were accepted. */
+    val tosAcceptedAt: Long = 0L,
 ) {
     val qualityTier: Int
         get() = when (quality) {
@@ -50,7 +56,7 @@ data class Settings(
     fun profile(name: String): ProfileMeta = ProfileMetas.parse(profileMeta)[name] ?: ProfileMeta(name)
 
     val effectiveCap: Int
-        get() = if (fpsUnlock) 144 else fpsCap
+        get() = if (fpsUnlock) 0 else fpsCap
 }
 
 class SettingsRepository(context: Context) {
@@ -82,6 +88,9 @@ class SettingsRepository(context: Context) {
         background = prefs.getString("background", "solid") ?: "solid",
         showStatusPills = prefs.getBoolean("showStatusPills", true),
         profileMeta = prefs.getString("profileMeta", "{}") ?: "{}",
+        setupComplete = prefs.getBoolean("setupComplete", false),
+        language = prefs.getString("language", "English") ?: "English",
+        tosAcceptedAt = prefs.getLong("tosAcceptedAt", 0L),
     )
 
     fun update(transform: (Settings) -> Settings) {
@@ -111,6 +120,9 @@ class SettingsRepository(context: Context) {
             .putString("background", next.background)
             .putBoolean("showStatusPills", next.showStatusPills)
             .putString("profileMeta", next.profileMeta)
+            .putBoolean("setupComplete", next.setupComplete)
+            .putString("language", next.language)
+            .putLong("tosAcceptedAt", next.tosAcceptedAt)
             .apply()
     }
 }
