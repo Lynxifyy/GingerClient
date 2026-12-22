@@ -59,6 +59,12 @@ data class Settings(
 
     val effectiveCap: Int
         get() = if (fpsUnlock) 0 else fpsCap
+
+    companion object {
+        const val FPS_CAP_MIN = 30
+        const val FPS_CAP_MAX = 240
+        val FPS_CAP_RANGE = FPS_CAP_MIN..FPS_CAP_MAX
+    }
 }
 
 class SettingsRepository(context: Context) {
@@ -72,7 +78,7 @@ class SettingsRepository(context: Context) {
 
     private fun load(): Settings = Settings(
         profileId = prefs.getString("profileId", "main") ?: "main",
-        fpsCap = prefs.getInt("fpsCap", 60),
+        fpsCap = prefs.getInt("fpsCap", 60).coerceIn(Settings.FPS_CAP_MIN, Settings.FPS_CAP_MAX),
         resolutionScale = prefs.getFloat("resolutionScale", 1f),
         quality = prefs.getString("quality", "Balanced") ?: "Balanced",
         fpsUnlock = prefs.getBoolean("fpsUnlock", false),

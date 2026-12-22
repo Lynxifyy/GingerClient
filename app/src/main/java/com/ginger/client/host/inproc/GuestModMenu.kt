@@ -1,7 +1,12 @@
 package com.ginger.client.host.inproc
 
+import android.animation.ValueAnimator
 import android.app.Activity
+import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
@@ -9,17 +14,16 @@ import android.os.Looper
 import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
+import android.widget.ArrayAdapter
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Spinner
-import android.widget.ArrayAdapter
-import android.widget.Switch
 import android.widget.TextView
 import com.ginger.client.R
 import com.ginger.client.core.Engine
@@ -43,6 +47,7 @@ class GuestModMenu(
     private val onExit: () -> Unit,
     private val onPauseGame: () -> Unit = {},
     private val onResumeGame: () -> Unit = {},
+    private val gameView: () -> View? = { null },
     private val showLauncherButton: Boolean = true,
     private val openOnStart: Boolean = false,
 ) {
@@ -54,6 +59,9 @@ class GuestModMenu(
     private var panel: View? = null
     private var ring: GuestRingMenu? = null
     private var launcher: View? = null
+    private var launcherCard: View? = null
+    private var launcherPill: View? = null
+    private var blur: GameBlur? = null
     private var hudFps: TextView? = null
     private var launcherStats: TextView? = null
     private var ringShown = false
@@ -61,14 +69,14 @@ class GuestModMenu(
     private var statsText: TextView? = null
     private var scriptText: TextView? = null
     private var moduleBox: LinearLayout? = null
-    private var frameLabel: TextView? = null
     private var capLabel: TextView? = null
+    private var scaleLabel: TextView? = null
     private var isOpen = false
 
     private val tick = object : Runnable {
         override fun run() {
             refreshStats()
-            if (isOpen) main.postDelayed(this, 450)
+            if (isOpen || ringShown || launcherShown()) main.postDelayed(this, 450)
         }
     }
 
@@ -88,7 +96,7 @@ class GuestModMenu(
             contentDescription = "Ginger mod menu"
             alpha = 0.96f
             setOnClickListener { Log.i("GingerMod", "icon click"); toggle() }
-            setOnLongClickListener { Log.i("GingerMod", "icon long click"); showRing(); true }
+            setOnLongClickListener { Log.i("GingerMod", "icon long click"); showRing(width / 2f, height / 2f); true }
         }
         if (showLauncherButton) {
             overlay.addView(button, FrameLayout.LayoutParams(dp(58), dp(58), Gravity.TOP or Gravity.END).apply {
@@ -101,7 +109,7 @@ class GuestModMenu(
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(9), dp(5), dp(10), dp(5))
             background = rounded(0xB8121316.toInt(), 14)
-            setOnClickListener { Log.i("GingerMod", "hud click"); showRing() }
+            setOnClickListener { showRing(width / 2f, height / 2f) }
         }
         hud.addView(ImageView(activity).apply {
             setImageResource(R.drawable.ic_launcher_foreground)
@@ -139,6 +147,7 @@ class GuestModMenu(
             it.visibility = View.GONE
             overlay.addView(it, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         }
+        blur = GameBlur(activity, overlay)
         anchor.addView(overlay)
         root = overlay
         if (openOnStart) main.post { openPanel(-1) } else main.post(tick)
@@ -150,6 +159,7 @@ class GuestModMenu(
 
     fun destroy() {
         main.removeCallbacksAndMessages(null)
+        blur?.hide()
         engine?.stop()
         engine = null
         root?.let { (it.parent as? ViewGroup)?.removeView(it) }
@@ -161,9 +171,17 @@ class GuestModMenu(
         if (isOpen) close() else openPanel(-1)
     }
 
+    private fun launcherShown(): Boolean = launcher?.visibility == View.VISIBLE
+
+    private fun restartTick() {
+        main.removeCallbacks(tick)
+        main.post(tick)
+    }
+
     private fun openPanel(section: Int) {
         hideLauncher()
         hideRing()
+        ensureEngine()
         panelSection = section
         panel?.let { root?.removeView(it) }
         panel = buildPanel(section).also {
@@ -171,10 +189,8 @@ class GuestModMenu(
         }
         isOpen = true
         panel?.visibility = View.VISIBLE
-        ensureEngine()
         refreshStats()
-        main.removeCallbacks(tick)
-        main.post(tick)
+        restartTick()
     }
 
     private fun close() {
@@ -187,13 +203,14 @@ class GuestModMenu(
         panel?.visibility = View.GONE
     }
 
-    private fun showRing() {
+    private fun showRing(anchorX: Float, anchorY: Float) {
         Log.i("GingerMod", "showRing")
         closePanelOnly()
-        launcher?.visibility = View.GONE
+        hideLauncher()
         ringShown = true
         ring?.visibility = View.VISIBLE
-        ring?.open()
+        ring?.open(anchorX, anchorY)
+        restartTick()
     }
 
     private fun hideRing() {
@@ -206,15 +223,34 @@ class GuestModMenu(
     private fun showLauncher() {
         closePanelOnly()
         hideRing()
+        // Without this the toggles are wired to a null engine and silently do nothing.
+        ensureEngine()
+        launcherCard?.visibility = View.VISIBLE
+        launcherPill?.visibility = View.GONE
         launcher?.visibility = View.VISIBLE
         onPauseGame()
+        blur?.show(gameView(), 18f * activity.resources.displayMetrics.density)
         refreshStats()
+        restartTick()
     }
 
     private fun hideLauncher() {
-        if (launcher?.visibility != View.VISIBLE) return
+        if (!launcherShown()) return
         launcher?.visibility = View.GONE
+        launcherPill?.visibility = View.GONE
+        launcherCard?.visibility = View.VISIBLE
+        blur?.hide()
         onResumeGame()
+    }
+
+    private fun minimiseLauncher() {
+        launcherCard?.visibility = View.GONE
+        launcherPill?.visibility = View.VISIBLE
+    }
+
+    private fun restoreLauncher() {
+        launcherPill?.visibility = View.GONE
+        launcherCard?.visibility = View.VISIBLE
     }
 
     private fun buildPanel(section: Int): View {
@@ -241,7 +277,7 @@ class GuestModMenu(
         }
         card.addView(row(
             text(label, 18f, Color.WHITE, bold = true),
-            text("host-side", 11f, ACCENT, bold = true).apply { setPadding(dp(8), dp(2), dp(8), dp(2)); background = rounded(0x22E8803A, 8) },
+            chip("host-side", ACCENT),
             spacer(),
             text("Close", 12f, 0xFFB8B9C2.toInt()).apply { setPadding(dp(8), dp(6), dp(8), dp(6)); setOnClickListener { close() } },
         ))
@@ -265,19 +301,20 @@ class GuestModMenu(
             body.addView(section("Performance"))
             body.addView(toggle("FPS unlock", s.fpsUnlock) { v ->
                 update { it.copy(fpsUnlock = v) }
-                engine?.setTargetFps(if (v) 0 else s.fpsCap)
+                val cap = settingsRepo.settings.value.fpsCap
+                engine?.setTargetFps(if (v) 0 else cap)
                 engine?.setSetting("unlock_fps", if (v) 1.0 else 0.0)
             })
             body.addView(section("Frame cap"))
             capLabel = text("${s.fpsCap} fps", 12f, Color.WHITE)
             body.addView(row(capLabel!!))
             body.addView(SeekBar(activity).apply {
-                max = 330
-                progress = (s.fpsCap - 30).coerceIn(0, 330)
+                max = Settings.FPS_CAP_MAX - Settings.FPS_CAP_MIN
+                progress = (s.fpsCap - Settings.FPS_CAP_MIN).coerceIn(0, max)
                 setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                     override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
                         if (!fromUser) return
-                        val cap = 30 + progress
+                        val cap = Settings.FPS_CAP_MIN + progress
                         capLabel?.text = "$cap fps"
                         update { it.copy(fpsCap = cap) }
                         engine?.setTargetFps(cap)
@@ -297,13 +334,14 @@ class GuestModMenu(
                         update { it.copy(quality = qualities[position]) }
                         engine?.setSetting("quality_tier", position.toDouble())
                     }
+
                     override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
                 })
             })
 
             body.addView(section("Resolution scale"))
-            frameLabel = text("${(s.resolutionScale * 100).toInt()}%", 12f, Color.WHITE)
-            body.addView(frameLabel)
+            scaleLabel = text("${(s.resolutionScale * 100).toInt()}%", 12f, Color.WHITE)
+            body.addView(scaleLabel)
             body.addView(SeekBar(activity).apply {
                 max = 50
                 progress = ((s.resolutionScale - 0.5f) * 100).toInt().coerceIn(0, 50)
@@ -311,10 +349,11 @@ class GuestModMenu(
                     override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
                         if (!fromUser) return
                         val scale = 0.5f + progress / 100f
-                        frameLabel?.text = "${(scale * 100).toInt()}%"
+                        scaleLabel?.text = "${(scale * 100).toInt()}%"
                         update { it.copy(resolutionScale = scale) }
                         engine?.setSetting("resolution_scale", scale.toDouble())
                     }
+
                     override fun onStartTrackingTouch(bar: SeekBar?) = Unit
                     override fun onStopTrackingTouch(bar: SeekBar?) = Unit
                 })
@@ -348,8 +387,8 @@ class GuestModMenu(
             }
             body.addView(scriptText)
             body.addView(row(
-                smallButton("Run sample script") { runSampleScript() },
-                smallButton("Reload modules") { engine?.reload() },
+                flatButton("Run sample script") { runSampleScript() },
+                flatButton("Reload modules") { engine?.reload() },
             ))
             body.addView(section("Modules"))
             moduleBox = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
@@ -359,37 +398,48 @@ class GuestModMenu(
 
         body.addView(section("Actions"))
         body.addView(row(
-            smallButton("Launch log") { close(); onOpenLog() },
-            smallButton("Logcat") { close(); onOpenLogcat() },
+            flatButton("Launch log") { close(); onOpenLog() },
+            flatButton("Logcat") { close(); onOpenLogcat() },
         ))
         body.addView(row(
-            smallButton("Open Roblox") { close(); onOpenRoblox() },
-            smallButton("Exit host") { close(); onExit() },
+            flatButton("Open Roblox") { close(); onOpenRoblox() },
+            flatButton("Exit host") { close(); onExit() },
         ))
         return scrim
     }
 
     private fun buildLauncher(): View {
         val scrim = FrameLayout(activity).apply {
-            setBackgroundColor(0x44000000)
+            setBackgroundColor(0x33000000)
             isClickable = true
         }
         val card = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(18), dp(20), dp(16))
-            background = glass(0xD9121316.toInt(), 24)
+            setPadding(dp(20), dp(16), dp(20), dp(16))
+            background = glass(0xE6121316.toInt(), 24)
             isClickable = true
         }
-        scrim.addView(card, FrameLayout.LayoutParams(dp(380), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER).apply {
+        scrim.addView(card, FrameLayout.LayoutParams(dp(360), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER).apply {
             leftMargin = dp(18); rightMargin = dp(18)
         })
-        card.addView(row(
-            text("Ginger launcher", 22f, Color.WHITE, bold = true),
-            spacer(),
-            text("paused in place", 10f, 0xFFB58CFF.toInt(), bold = true).apply { setPadding(dp(8), dp(3), dp(8), dp(3)); background = rounded(0x223A2A5C, 8) },
-        ))
-        card.addView(text("Roblox stays on this screen. The game is paused and blurred behind a real glass layer, so you can use launcher controls without losing the session.", 11f, 0xFF9395A0.toInt()).apply {
-            setPadding(0, dp(6), 0, dp(12))
+        launcherCard = card
+
+        val header = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(6))
+        }
+        header.addView(text("Ginger launcher", 20f, Color.WHITE, bold = true))
+        header.addView(spacer())
+        header.addView(chip("paused in place", 0xFFB58CFF.toInt()))
+        header.addView(text("–", 18f, 0xFFB8B9C2.toInt()).apply {
+            setPadding(dp(10), dp(2), dp(6), dp(2))
+            contentDescription = "Minimise launcher"
+            setOnClickListener { minimiseLauncher() }
+        })
+        card.addView(header)
+        card.addView(text("Roblox stays on this screen. The game is paused behind a blurred copy of its own frame, so you can use launcher controls without losing the session.", 11f, 0xFF9395A0.toInt()).apply {
+            setPadding(0, dp(2), 0, dp(12))
         })
         launcherStats = text("engine starting…", 11f, 0xFFB8B9C2.toInt()).apply { setPadding(0, 0, 0, dp(10)) }
         card.addView(launcherStats)
@@ -397,7 +447,8 @@ class GuestModMenu(
         val s = settingsRepo.settings.value
         card.addView(toggle("FPS unlock", s.fpsUnlock) { v ->
             update { it.copy(fpsUnlock = v) }
-            engine?.setTargetFps(if (v) 0 else s.fpsCap)
+            val cap = settingsRepo.settings.value.fpsCap
+            engine?.setTargetFps(if (v) 0 else cap)
             engine?.setSetting("unlock_fps", if (v) 1.0 else 0.0)
         })
         card.addView(toggle("Host shaders", s.shaders) { v ->
@@ -410,21 +461,64 @@ class GuestModMenu(
         })
         card.addView(section("While Roblox is paused"))
         card.addView(row(
-            smallButton("Launch log") { onOpenLog() },
-            smallButton("Logcat") { onOpenLogcat() },
+            flatButton("Launch log") { onOpenLog() },
+            flatButton("Logcat") { onOpenLogcat() },
         ))
         card.addView(row(
-            smallButton("Open Roblox") { onOpenRoblox() },
-            smallButton("Exit host") { onExit() },
+            flatButton("Open Roblox") { onOpenRoblox() },
+            flatButton("Exit host") { onExit() },
         ))
-        card.addView(Button(activity).apply {
-            text = "Resume game"
-            textSize = 13f
-            setTextColor(0xFF16100B.toInt())
+        card.addView(text("Resume game", 13f, 0xFF16100B.toInt(), bold = true).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(13), 0, dp(13))
             background = rounded(ACCENT, 12)
+            isClickable = true
             setOnClickListener { hideLauncher() }
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46)).apply { topMargin = dp(12) })
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) })
+
+        val pill = text("Click to continue", 12f, Color.WHITE, bold = true).apply {
+            setPadding(dp(16), dp(10), dp(16), dp(10))
+            background = glass(0xF0121316.toInt(), 22)
+            elevation = dp(6).toFloat()
+            visibility = View.GONE
+            contentDescription = "Restore Ginger launcher"
+            isClickable = true
+            setOnClickListener { restoreLauncher() }
+        }
+        scrim.addView(pill, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+            bottomMargin = dp(48)
+        })
+        launcherPill = pill
+
+        attachDrag(header, card)
+        attachDrag(pill, pill)
         return scrim
+    }
+
+    /** Drags [target] with translation, clamped so it cannot leave the overlay. */
+    private fun attachDrag(handle: View, target: View) {
+        var downX = 0f
+        var downY = 0f
+        var startX = 0f
+        var startY = 0f
+        handle.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.rawX; downY = event.rawY
+                    startX = target.translationX; startY = target.translationY
+                    false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val parent = (target.parent as? View) ?: return@setOnTouchListener false
+                    val maxX = (parent.width - target.width) / 2f
+                    val maxY = (parent.height - target.height) / 2f
+                    target.translationX = (startX + event.rawX - downX).coerceIn(-maxX, maxX)
+                    target.translationY = (startY + event.rawY - downY).coerceIn(-maxY, maxY)
+                    true
+                }
+                else -> false
+            }
+        }
     }
 
     private fun populateModules() {
@@ -461,6 +555,7 @@ class GuestModMenu(
         engine = e
         if (!e.available) {
             statsText?.text = "Native engine is not built in this APK. Settings still apply to the next launch."
+            launcherStats?.text = "Native engine is not built in this APK. Settings still apply."
             return
         }
         e.start()
@@ -517,16 +612,22 @@ class GuestModMenu(
         setPadding(0, dp(14), 0, dp(6))
     }
 
+    private fun chip(label: String, tint: Int): TextView = text(label, 10f, tint, bold = true).apply {
+        setPadding(dp(8), dp(3), dp(8), dp(3))
+        background = rounded((tint and 0x00FFFFFF) or 0x22000000, 8)
+    }
+
     private fun toggle(label: String, checked: Boolean, onChange: (Boolean) -> Unit): View {
         val row = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(2), 0, dp(2))
+            setPadding(0, dp(4), 0, dp(4))
         }
         row.addView(text(label, 12.5f, Color.WHITE), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(Switch(activity).apply {
-            isChecked = checked
-            setOnCheckedChangeListener { _, v -> onChange(v) }
+        row.addView(TogglePill(activity, ACCENT).apply {
+            contentDescription = label
+            setChecked(checked, false)
+            onToggle = onChange
         })
         return row
     }
@@ -537,13 +638,13 @@ class GuestModMenu(
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(2), 0, dp(2))
         }
-        views.forEach { v ->
-            if (v is TextView && v.text == "host-side") {
-                r.addView(v)
-            } else if (v is TextView && v.text == "Close") {
-                r.addView(v)
-            } else {
-                r.addView(v)
+        views.forEachIndexed { index, v ->
+            if (v.layoutParams == null) {
+                v.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            r.addView(v)
+            if (index != views.lastIndex) {
+                (v.layoutParams as? LinearLayout.LayoutParams)?.marginEnd = dp(6)
             }
         }
         return r
@@ -551,13 +652,13 @@ class GuestModMenu(
 
     private fun spacer(): View = View(activity).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) }
 
-    private fun smallButton(label: String, action: () -> Unit): Button = Button(activity).apply {
-        text = label
-        textSize = 11f
-        setTextColor(Color.WHITE)
+    private fun flatButton(label: String, action: () -> Unit): TextView = text(label, 11.5f, Color.WHITE).apply {
+        gravity = Gravity.CENTER
+        setPadding(dp(10), dp(9), dp(10), dp(9))
         background = rounded(0xFF23252B.toInt(), 8)
+        isClickable = true
         setOnClickListener { action() }
-        layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(6) }
+        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
     }
 
     private fun text(value: String, size: Float, color: Int, bold: Boolean = false, mono: Boolean = false): TextView = TextView(activity).apply {
@@ -583,5 +684,74 @@ class GuestModMenu(
 
     private companion object {
         const val ACCENT = 0xFFE8803A.toInt()
+    }
+}
+
+/**
+ * A pill switch in Ginger's own style: no stock widget tint, 140 ms ease, accent track when on.
+ * Announced as a switch so TalkBack still reports on/off.
+ */
+private class TogglePill(context: Context, private val accent: Int) : View(context) {
+    var onToggle: ((Boolean) -> Unit)? = null
+    private var checked = false
+    private var position = 0f
+    private var animator: ValueAnimator? = null
+
+    private val track = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val knob = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+    private val rect = RectF()
+    private val density = resources.displayMetrics.density
+    private fun dp(v: Float) = v * density
+
+    init {
+        isClickable = true
+        isFocusable = true
+        layoutParams = LinearLayout.LayoutParams(dp(42f).toInt(), dp(24f).toInt())
+        setOnClickListener { setChecked(!checked, true) }
+    }
+
+    fun setChecked(value: Boolean, animate: Boolean) {
+        val from = position
+        val to = if (value) 1f else 0f
+        checked = value
+        androidx.core.view.ViewCompat.setStateDescription(this, if (value) "On" else "Off")
+        animator?.cancel()
+        if (!animate) {
+            position = to
+            invalidate()
+            return
+        }
+        animator = ValueAnimator.ofFloat(from, to).apply {
+            duration = 140
+            addUpdateListener { position = it.animatedValue as Float; invalidate() }
+            start()
+        }
+        onToggle?.invoke(value)
+    }
+
+    override fun getAccessibilityClassName(): CharSequence = "android.widget.Switch"
+
+    override fun onDraw(canvas: Canvas) {
+        val h = height.toFloat()
+        val w = width.toFloat()
+        val radius = h / 2f
+        track.color = blend(Color.rgb(44, 46, 54), accent, position)
+        rect.set(0f, 0f, w, h)
+        canvas.drawRoundRect(rect, radius, radius, track)
+        val margin = dp(3f)
+        val knobRadius = radius - margin
+        val cx = margin + knobRadius + (w - margin * 2 - knobRadius * 2) * position
+        canvas.drawCircle(cx, h / 2f, knobRadius, knob)
+    }
+
+    private fun blend(from: Int, to: Int, t: Float): Int = Color.rgb(
+        (Color.red(from) + (Color.red(to) - Color.red(from)) * t).toInt(),
+        (Color.green(from) + (Color.green(to) - Color.green(from)) * t).toInt(),
+        (Color.blue(from) + (Color.blue(to) - Color.blue(from)) * t).toInt(),
+    )
+
+    override fun onDetachedFromWindow() {
+        animator?.cancel()
+        super.onDetachedFromWindow()
     }
 }

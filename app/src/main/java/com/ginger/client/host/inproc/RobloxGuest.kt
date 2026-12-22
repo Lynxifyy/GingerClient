@@ -12,8 +12,6 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.content.res.Resources
 import android.graphics.Bitmap
-import android.graphics.RenderEffect
-import android.graphics.Shader
 import android.net.Uri
 import android.os.Binder
 import android.os.Build
@@ -441,18 +439,6 @@ class RobloxGuest(
 
     fun resume() {
         runCatching { target?.let { lifecycle(it, "onResume") } }
-    }
-
-    /** Real cross-view blur of the hosted Roblox decor (API 31+); no screenshot copy needed. */
-    fun setBlur(radiusPx: Float) {
-        if (Build.VERSION.SDK_INT < 31) return
-        val decor = targetDecor ?: return
-        runCatching {
-            decor.setRenderEffect(
-                if (radiusPx <= 0f) null
-                else RenderEffect.createBlurEffect(radiusPx, radiusPx, Shader.TileMode.CLAMP),
-            )
-        }
     }
 
     fun stop() {
