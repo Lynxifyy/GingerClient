@@ -28,6 +28,21 @@ android {
         }
     }
 
+    // Release signing is fed from the environment (or -P flags) so the key never lives in
+    // the tree. Without it the release variant simply stays unsigned instead of failing
+    // the build, which keeps CI's debug-only job working.
+    val releaseStore = System.getenv("GINGER_KEYSTORE") ?: providers.gradleProperty("GINGER_KEYSTORE").orNull
+    signingConfigs {
+        if (releaseStore != null) {
+            create("release") {
+                storeFile = file(releaseStore)
+                storePassword = System.getenv("GINGER_KEYSTORE_PASSWORD") ?: providers.gradleProperty("GINGER_KEYSTORE_PASSWORD").orNull
+                keyAlias = System.getenv("GINGER_KEY_ALIAS") ?: providers.gradleProperty("GINGER_KEY_ALIAS").orNull ?: "gingerclient"
+                keyPassword = System.getenv("GINGER_KEY_PASSWORD") ?: providers.gradleProperty("GINGER_KEY_PASSWORD").orNull ?: storePassword
+            }
+        }
+    }
+
     buildTypes {
         debug {
             isDebuggable = true
@@ -36,6 +51,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            if (releaseStore != null) signingConfig = signingConfigs.getByName("release")
         }
     }
 
