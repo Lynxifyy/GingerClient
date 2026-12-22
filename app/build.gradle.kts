@@ -86,6 +86,9 @@ dependencies {
     // Experimental in-process host: attach Roblox's activity in Ginger's process.
     implementation("org.lsposed.hiddenapibypass:hiddenapibypass:4.3")
     debugImplementation("androidx.compose.ui:ui-tooling")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation(composeBom)
+    testImplementation("androidx.compose.ui:ui-graphics")
 }
 
 // Build the Rust preloader (libginger_preloader.so) into jniLibs before assembly.
