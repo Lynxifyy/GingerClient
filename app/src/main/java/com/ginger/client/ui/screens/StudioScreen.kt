@@ -25,15 +25,36 @@ import com.ginger.client.ui.theme.*
 /** Script workspace: Explorer, editor, and Output / API. Everything here talks to the live Luau engine. */
 @Composable
 fun StudioScreen(state: AppState) {
-    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Panel(Modifier.width(210.dp).fillMaxHeight()) { Explorer(state) }
-        Panel(Modifier.weight(1f).fillMaxHeight()) {
-            Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                val t = state.studioTarget
-                if (t == null) Scratch(state) else ModuleEditor(state, t, Modifier.weight(1f)) { state.studioTarget = null }
+    // Three fixed panels (210 + 300 dp) do not fit a phone: the editor collapsed to zero
+    // width. Narrow screens get one pane at a time.
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        if (maxWidth < 720.dp) {
+            var pane by remember { mutableIntStateOf(0) }
+            Column(Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SegTabs(listOf("Editor", "Explorer", "Output"), pane, { pane = it }, Modifier.fillMaxWidth())
+                Panel(Modifier.weight(1f).fillMaxWidth()) {
+                    when (pane) {
+                        0 -> Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            val t = state.studioTarget
+                            if (t == null) Scratch(state) else ModuleEditor(state, t, Modifier.weight(1f)) { state.studioTarget = null }
+                        }
+                        1 -> Explorer(state)
+                        else -> OutputPanel(state)
+                    }
+                }
+            }
+        } else {
+            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Panel(Modifier.width(210.dp).fillMaxHeight()) { Explorer(state) }
+                Panel(Modifier.weight(1f).fillMaxHeight()) {
+                    Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        val t = state.studioTarget
+                        if (t == null) Scratch(state) else ModuleEditor(state, t, Modifier.weight(1f)) { state.studioTarget = null }
+                    }
+                }
+                Panel(Modifier.width(300.dp).fillMaxHeight()) { OutputPanel(state) }
             }
         }
-        Panel(Modifier.width(300.dp).fillMaxHeight()) { OutputPanel(state) }
     }
 }
 
@@ -86,7 +107,8 @@ private fun Node(label: String, icon: androidx.compose.ui.graphics.vector.ImageV
 private fun OutputPanel(state: AppState) {
     val log by state.engine.log.collectAsStateWithLifecycle()
     val scroll = rememberScrollState()
-    LaunchedEffect(log) { runCatching { scroll.animateScrollTo(scroll.maxValue) } }
+    // maxValue is 0 until the text has been laid out, so follow both.
+    LaunchedEffect(log, scroll.maxValue) { runCatching { scroll.animateScrollTo(scroll.maxValue) } }
     Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         SegTabs(listOf("Output", "API"), state.studioOutputTab, { state.studioOutputTab = it }, Modifier.fillMaxWidth())
         if (state.studioOutputTab == 0) {
