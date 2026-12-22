@@ -36,6 +36,10 @@ typedef struct ginger_stats {
     double budget_ms;
     double jitter_ms;
     uint32_t smoothness;
+    // Live post-process state: 1 when shaders/sharpen are on. The host compositor
+    // follows these so a module toggle is visible without restarting a session.
+    uint32_t shaders;
+    uint32_t sharpen;
 } ginger_stats;
 
 uint32_t ginger_abi_version(void);

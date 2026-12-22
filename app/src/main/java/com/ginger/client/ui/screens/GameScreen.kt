@@ -34,6 +34,15 @@ fun GameScreen(state: AppState) {
     val aspect = if (host.displayHeight > 0) host.displayWidth.toFloat() / host.displayHeight else 16f / 9f
     var bar by remember { mutableStateOf(true) }
 
+    // The native governor and the Luau modules write into these stats; the host follows them
+    // so "quality tier" and "shaders off" are real during a session instead of a label.
+    LaunchedEffect(hs, stats.shaders, stats.sharpen) {
+        if (hs is HostState.Running) { host.setShaders(stats.shaders); host.setSharpen(stats.sharpen) }
+    }
+    LaunchedEffect(hs, stats.resolutionScale) {
+        if (hs is HostState.Running) host.setRenderScale(stats.resolutionScale)
+    }
+
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(
             factory = { GameSurface(it, host) },

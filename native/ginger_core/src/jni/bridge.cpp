@@ -109,9 +109,10 @@ JNIEXPORT void JNICALL Java_com_ginger_client_core_NativeBridge_nativeInject(JNI
 }
 
 JNIEXPORT jdoubleArray JNICALL Java_com_ginger_client_core_NativeBridge_nativeStats(JNIEnv* env, jclass, jlong h) {
-    // 15 doubles: tasks, ticks, frame_ms, p95_ms, fps, scale, cap, tier,
-    // thermal, modules, errors, budget, frames, jitter_ms, smoothness.
-    double values[15] = {0};
+    // 17 doubles: tasks, ticks, frame_ms, p95_ms, fps, scale, cap, tier,
+    // thermal, modules, errors, budget, frames, jitter_ms, smoothness, shaders,
+    // sharpen.
+    double values[17] = {0};
     if (h != 0) {
         ginger_stats s = engine(h)->stats();
         values[0] = s.tasks;
@@ -129,9 +130,11 @@ JNIEXPORT jdoubleArray JNICALL Java_com_ginger_client_core_NativeBridge_nativeSt
         values[12] = static_cast<double>(s.frames);
         values[13] = s.jitter_ms;
         values[14] = s.smoothness;
+        values[15] = s.shaders;
+        values[16] = s.sharpen;
     }
-    jdoubleArray arr = env->NewDoubleArray(15);
-    if (arr) env->SetDoubleArrayRegion(arr, 0, 15, values);
+    jdoubleArray arr = env->NewDoubleArray(17);
+    if (arr) env->SetDoubleArrayRegion(arr, 0, 17, values);
     return arr;
 }
 

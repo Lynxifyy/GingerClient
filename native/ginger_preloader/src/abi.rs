@@ -48,6 +48,8 @@ pub struct ginger_stats {
     pub budget_ms: f64,
     pub jitter_ms: f64,
     pub smoothness: u32,
+    pub shaders: u32,
+    pub sharpen: u32,
 }
 
 pub struct ginger_queue {
@@ -96,7 +98,7 @@ fn host_from(ops: *const ginger_host_ops) -> HostOps {
 
 #[no_mangle]
 pub extern "C" fn ginger_abi_version() -> u32 {
-    1
+    2
 }
 
 #[no_mangle]
@@ -285,6 +287,8 @@ pub extern "C" fn ginger_get_stats(p: *const ginger_ctx) -> ginger_stats {
             budget_ms: s.budget_ms,
             jitter_ms: s.jitter_ms,
             smoothness: s.smoothness,
+            shaders: s.shaders,
+            sharpen: s.sharpen,
         },
         Err(_) => ginger_stats::default(),
     }

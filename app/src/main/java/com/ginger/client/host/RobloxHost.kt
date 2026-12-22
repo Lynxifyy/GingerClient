@@ -9,6 +9,7 @@ import android.graphics.Matrix
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.os.IBinder
+import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.Surface
@@ -62,6 +63,12 @@ class RobloxHost(context: Context) {
     @Volatile private var surface: Surface? = null
     private var compositor: GlCompositor? = null
     private var compositorSurface: Surface? = null
+    private var baseWidth = 0
+    private var baseHeight = 0
+    private var displayDpi = 160
+    @Volatile private var appliedScale = 1f
+    @Volatile private var lastScaleAt = 0L
+    private var scaleSteps = 0
     private var pollJob: Job? = null
     private var connection: ServiceConnection? = null
     private val args by lazy {
@@ -145,6 +152,8 @@ class RobloxHost(context: Context) {
         }
         if (vd == null) return@runBlocking fail("Android refused to create the virtual display")
         display = vd; displayWidth = width; displayHeight = height
+        baseWidth = width; baseHeight = height; displayDpi = dpi
+        appliedScale = 1f; lastScaleAt = 0L; scaleSteps = 0
         val id = vd.display.displayId
 
         step("Starting Roblox")
@@ -235,6 +244,66 @@ class RobloxHost(context: Context) {
         }
     }
 
+    /**
+     * Module/compositor link. [shaders] false switches the display straight to the view
+     * surface, so the post pass is skipped for async frames instead of being rendered and
+     * thrown away; true puts the GLES compositor back in the chain.
+     */
+    fun setShaders(on: Boolean) {
+        val vd = display ?: return
+        if (on == (compositor != null)) return
+        if (on) {
+            if (baseWidth <= 0) return
+            val gl = GlCompositor()
+            gl.setGrade(
+                sharp = if (sharpenHint) 0.35f else 0f,
+                sat = 1.14f, vig = 1f, exp = 1.05f, aa = true,
+            )
+            val target = gl.start(displayWidth, displayHeight)
+            if (target == null) { gl.stop(); return }
+            compositor = gl
+            compositorSurface = target
+            runCatching { vd.surface = target }
+        } else {
+            runCatching { vd.surface = surface }
+            compositor?.stop()
+            compositor = null
+            compositorSurface?.release()
+            compositorSurface = null
+        }
+    }
+
+    @Volatile private var sharpenHint = true
+
+    fun setSharpen(on: Boolean) {
+        sharpenHint = on
+        compositor?.setGrade(
+            sharp = if (on) 0.35f else 0f, sat = 1.14f, vig = 1f, exp = 1.05f, aa = true,
+        )
+    }
+
+    /**
+     * Adaptive resolution from the native governor. The display resolution is what Roblox
+     * actually rasterises, so step it down when the governor says the frame budget is being
+     * missed. Down only, at most [MAX_SCALE_STEPS] times per session and never more often than
+     * [SCALE_COOLDOWN_MS] apart: resizing a display hosting another app is a config change for
+     * that app, so this must not oscillate.
+     */
+    fun setRenderScale(scale: Float) {
+        val vd = display ?: return
+        if (compositor != null || baseWidth <= 0) return
+        val target = scale.coerceIn(0.5f, 1f)
+        if (target > appliedScale - 0.04f || scaleSteps >= MAX_SCALE_STEPS) return
+        val now = SystemClock.elapsedRealtime()
+        if (lastScaleAt != 0L && now - lastScaleAt < SCALE_COOLDOWN_MS) return
+        val w = ((baseWidth * target).toInt() and 1.inv()).coerceAtLeast(320)
+        val h = ((baseHeight * target).toInt() and 1.inv()).coerceAtLeast(240)
+        if (w >= displayWidth - 8) return
+        if (runCatching { vd.resize(w, h, displayDpi) }.isFailure) return
+        displayWidth = w; displayHeight = h
+        appliedScale = target; scaleSteps += 1; lastScaleAt = now
+    }
+
     fun stop() = stopInternal(killRoblox = true).also { _state.value = HostState.Idle }
 
     private fun stopInternal(killRoblox: Boolean) {
@@ -242,6 +311,7 @@ class RobloxHost(context: Context) {
         if (killRoblox) runCatching { service?.forceStop(ROBLOX) }
         runCatching { display?.release() }
         display = null; displayWidth = 0; displayHeight = 0
+        baseWidth = 0; baseHeight = 0; appliedScale = 1f; scaleSteps = 0; lastScaleAt = 0L
         compositor?.stop(); compositor = null
         compositorSurface?.release(); compositorSurface = null
     }
@@ -256,6 +326,8 @@ class RobloxHost(context: Context) {
     }
 
     companion object {
+        private const val MAX_SCALE_STEPS = 3
+        private const val SCALE_COOLDOWN_MS = 4000L
         const val ROBLOX = "com.roblox.client"
         const val SHIZUKU_PKG = "moe.shizuku.privileged.api"
         private const val REQUEST_CODE = 4242

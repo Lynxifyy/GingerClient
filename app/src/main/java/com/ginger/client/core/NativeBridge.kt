@@ -50,6 +50,9 @@ object NativeBridge {
         val frames: Long = 0,
         val jitterMs: Double = 0.0,
         val smoothness: Int = 0,
+        /** Live post-process switches from the VM; a module can change them mid-session. */
+        val shaders: Boolean = true,
+        val sharpen: Boolean = true,
     ) {
         val attached: Boolean get() = frames > 0
 
@@ -72,6 +75,8 @@ object NativeBridge {
                     frames = if (raw.size > 12) raw[12].toLong() else 0L,
                     jitterMs = if (raw.size > 13) raw[13] else 0.0,
                     smoothness = if (raw.size > 14) raw[14].toInt() else 0,
+                    shaders = if (raw.size > 15) raw[15] != 0.0 else true,
+                    sharpen = if (raw.size > 16) raw[16] != 0.0 else true,
                 )
             }
         }

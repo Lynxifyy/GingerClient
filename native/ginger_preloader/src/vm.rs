@@ -61,6 +61,10 @@ pub struct StatsData {
     pub budget_ms: f64,
     pub jitter_ms: f64,
     pub smoothness: u32,
+    /// Live post-process state, so a module that calls `ginger.perf.set("shaders", 0)`
+    /// is visible to the host's compositor instead of only inside the VM.
+    pub shaders: u32,
+    pub sharpen: u32,
 }
 
 pub struct Vm {
@@ -870,6 +874,8 @@ impl Vm {
             budget_ms: self.settings.budget_ms,
             jitter_ms: sh.gov.jitter_ms() as f64,
             smoothness: sh.gov.smoothness(),
+            shaders: u32::from(self.settings.shaders),
+            sharpen: u32::from(self.settings.sharpen),
         }
     }
 
@@ -1110,8 +1116,24 @@ mod tests {
         assert!(!v.settings.ssao);
         assert!(v.settings.sharpen);
         assert!(!v.settings.fxaa);
+        assert_eq!(v.stats().sharpen, 1);
+        assert_eq!(v.stats().shaders, 1);
         v.run_script("read", "assert(ginger.stats().budget_ms > 0)")
             .unwrap();
+    }
+
+    /// The host's compositor reads these two fields from `stats`, so a module that turns
+    /// shaders off has to show up there, not only in the VM's private settings.
+    #[test]
+    fn module_shader_toggle_is_visible_to_the_host() {
+        let mut v = vm();
+        v.load_module(
+            r#"{"id":"gate","name":"Gate","default_enabled":true}"#,
+            "ginger.perf.set(\"shaders\", 0)\nginger.perf.set(\"sharpen\", 0)\n",
+        );
+        v.tick(0.016);
+        assert_eq!(v.stats().shaders, 0);
+        assert_eq!(v.stats().sharpen, 0);
     }
 
     #[test]
