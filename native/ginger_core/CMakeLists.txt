@@ -96,6 +96,8 @@ endif()
 if(NOT ANDROID)
 enable_testing()
 
+find_package(Threads REQUIRED)
+
 add_executable(ginger_core_tests
     tests/test_main.cpp
     tests/test_elf.cpp
@@ -105,8 +107,9 @@ add_executable(ginger_core_tests
     tests/test_thermal.cpp
     tests/test_frame_pacer.cpp
     tests/test_log.cpp
+    tests/test_touch_queue.cpp
 )
-target_link_libraries(ginger_core_tests PRIVATE ginger_core_pure)
+target_link_libraries(ginger_core_tests PRIVATE ginger_core_pure Threads::Threads)
 add_test(NAME ginger_core_pure COMMAND ginger_core_tests)
 
 if(GINGER_WITH_RUST AND TARGET ginger_preloader)

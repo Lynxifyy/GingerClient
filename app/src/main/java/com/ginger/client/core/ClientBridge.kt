@@ -37,6 +37,9 @@ interface ClientBridge {
     fun launch(options: LaunchOptions, onEvent: (LaunchEvent) -> Unit): Boolean
     fun stop()
     fun robloxInstalled(): Boolean
+
+    /** Null when the in-process host can run the installed Roblox, otherwise why not. */
+    fun embeddedBlocker(): String? = null
     fun robloxVersion(): String?
 }
 
@@ -52,6 +55,9 @@ class RealClientBridge(
         runCatching { context.packageManager.getPackageInfo(ROBLOX_PACKAGE, 0) }.isSuccess
 
     override fun robloxInstalled(): Boolean = robloxPackageInstalled()
+
+    override fun embeddedBlocker(): String? =
+        com.ginger.client.host.inproc.RobloxPackage.find(context)?.embeddedBlocker()
 
     override fun robloxVersion(): String? =
         runCatching { context.packageManager.getPackageInfo(ROBLOX_PACKAGE, 0).versionName }.getOrNull()

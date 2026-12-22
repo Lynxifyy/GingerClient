@@ -21,6 +21,14 @@ data class RobloxPackage(
     val apks: List<File> get() = listOf(baseApk) + splits
     val label: String get() = "Roblox $versionName ($versionCode) · $abi"
 
+    /** Null when the in-process host can run this install; otherwise the reason it cannot. */
+    fun embeddedBlocker(): String? {
+        val lib = nativeDir?.resolve("libroblox.so")
+        if (lib == null || !lib.isFile || !lib.canRead()) return "libroblox.so is missing from the $abi split"
+        if (gameActivity.isNullOrBlank()) return "Roblox's game activity is not declared"
+        return null
+    }
+
     companion object {
         const val PACKAGE = "com.roblox.client"
         private val SUPPORTED_ABIS = setOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")

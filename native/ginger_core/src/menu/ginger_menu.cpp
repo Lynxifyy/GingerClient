@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <vector>
+#include <atomic>
 #include <string>
 
 namespace ginger {
@@ -30,7 +31,7 @@ static Setting Cmb(const char* n, std::vector<const char*> it) { Setting s{Setti
 
 std::vector<Tab> g_tabs;
 int   g_tab = 0;
-bool  g_open = true;
+std::atomic<bool> g_open{true};
 float g_accent[4] = {0.91f, 0.50f, 0.23f, 1.f};
 float g_animSpeed = 1.f, g_tint = 0.72f;
 bool  g_blur = true;
@@ -249,8 +250,8 @@ void ApplyStyle() {
 } // namespace
 
 void Init() { Build(); ApplyStyle(); ImGui::GetIO().IniFilename = nullptr; }
-void SetOpen(bool o) { g_open = o; }
-bool IsOpen() { return g_open; }
+void SetOpen(bool o) { g_open.store(o, std::memory_order_relaxed); }
+bool IsOpen() { return g_open.load(std::memory_order_relaxed); }
 
 void Render(float dw, float dh) {
     ImGuiIO& io = ImGui::GetIO();
@@ -263,13 +264,13 @@ void Render(float dw, float dh) {
         float d = hypotf(io.MousePos.x - c.x, io.MousePos.y - c.y);
         if (ImGui::IsMouseClicked(0) && d < r + 8) { drag = true; down = io.MousePos; }
         if (drag && ImGui::IsMouseDragging(0, 6.f)) { orb = io.MousePos; }
-        if (drag && ImGui::IsMouseReleased(0)) { if (hypotf(io.MousePos.x - down.x, io.MousePos.y - down.y) < 8) g_open = !g_open; drag = false; }
+        if (drag && ImGui::IsMouseReleased(0)) { if (hypotf(io.MousePos.x - down.x, io.MousePos.y - down.y) < 8) g_open.store(!g_open.load(std::memory_order_relaxed), std::memory_order_relaxed); drag = false; }
         fg->AddCircleFilled(c, r, IM_COL32(25, 26, 31, 235), 40);
         fg->AddCircle(c, r, IM_COL32(255, 255, 255, 40), 40, 1.f);
         LogoG(fg, c, 9.f, Accent(), 2.f);
     }
 
-    float open = Anim(ImGui::GetID("menu_open"), g_open ? 1.f : 0.f, 12.f);
+    float open = Anim(ImGui::GetID("menu_open"), g_open.load(std::memory_order_relaxed) ? 1.f : 0.f, 12.f);
     if (open < 0.004f) return;
 
     const ImVec2 size(fminf(dw - 40, 880), fminf(dh - 30, 480));
@@ -305,7 +306,7 @@ void Render(float dw, float dh) {
     ImGui::SetCursorScreenPos(ImVec2(w1.x - 48, w0.y + 12));
     ImGui::InvisibleButton("close", ImVec2(32, 32));
     float ch = Anim(ImGui::GetID("closeh"), ImGui::IsItemHovered() ? 1.f : 0.f, 18.f);
-    if (ImGui::IsItemClicked()) g_open = false;
+    if (ImGui::IsItemClicked()) g_open.store(false, std::memory_order_relaxed);
     ImVec2 cc(w1.x - 32, w0.y + 28);
     dl->AddRectFilled(ImVec2(cc.x - 14, cc.y - 14), ImVec2(cc.x + 14, cc.y + 14), Mix(IM_COL32(255, 255, 255, 0), IM_COL32(255, 255, 255, 22), ch), 8.f);
     dl->AddLine(ImVec2(cc.x - 4, cc.y - 4), ImVec2(cc.x + 4, cc.y + 4), A(0.8f), 1.6f); dl->AddLine(ImVec2(cc.x + 4, cc.y - 4), ImVec2(cc.x - 4, cc.y + 4), A(0.8f), 1.6f);

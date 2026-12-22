@@ -18,6 +18,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ginger.client.core.NativeBridge
 import com.ginger.client.data.Experience
+import com.ginger.client.data.Settings
 import com.ginger.client.ui.components.*
 import com.ginger.client.ui.shell.*
 import com.ginger.client.ui.theme.*
@@ -135,6 +136,19 @@ private fun ColumnScope.LaunchPanel(state: AppState) {
     Spacer(Modifier.weight(1f))
     HostNotice(state)
     val running = state.launchState is LaunchState.Running
+    // Resolved once per launch mode: a missing libroblox.so used to open the guest and
+    // fail minutes into the boot instead of saying so up front.
+    val blocker = remember(s.launchMode, s.setupComplete) {
+        when {
+            !state.bridge.robloxInstalled() -> "Roblox is not installed"
+            s.launchMode == "inproc" -> state.bridge.embeddedBlocker()
+            s.launchMode == "auto" && state.host.access() != com.ginger.client.host.HostAccess.Ready ->
+                state.bridge.embeddedBlocker()
+            s.launchMode == "embedded" && state.host.access() != com.ginger.client.host.HostAccess.Ready ->
+                "Embedded mode needs Shizuku running and granted. See Settings > Advanced."
+            else -> null
+        }
+    }
     if (running) {
         val p by animateFloatAsState(state.launchProgress, slow(), label = "p")
         Box(Modifier.fillMaxWidth().height(3.dp).clip(CircleShape).background(GColor.Border)) { Box(Modifier.fillMaxWidth(p).fillMaxHeight().background(LocalAccent.current.color)) }
@@ -146,15 +160,16 @@ private fun ColumnScope.LaunchPanel(state: AppState) {
                 LaunchState.Running -> state.launchStep
                 LaunchState.Launched -> "Roblox launched"
                 LaunchState.Failed -> state.lastError ?: "Launch failed"
-                else -> if (state.bridge.robloxInstalled()) "Ready" else "Roblox is not installed"
+                else -> blocker ?: "Ready"
             },
             style = GType.Mid, maxLines = 2,
         )
     }
     GButton(
         when (state.launchState) { LaunchState.Running -> "Launching"; LaunchState.Launched -> "Launch again"; LaunchState.Failed -> "Retry"; else -> "Launch Roblox" },
-        { state.launch() }, Modifier.fillMaxWidth(), GI.Launch, BtnKind.Primary, enabled = !running && state.bridge.robloxInstalled(), height = 40.dp,
+        { state.launch() }, Modifier.fillMaxWidth(), GI.Launch, BtnKind.Primary, enabled = !running && blocker == null, height = 40.dp,
     )
+    if (blocker != null && !running) Text(blocker, style = GType.Label.copy(color = GColor.Amber), maxLines = 3)
     if (state.launchState is LaunchState.Launched) {
         if (state.host.isActive) GButton("Open game", { state.go(Tab.Game) }, Modifier.fillMaxWidth(), GI.Launch, height = 34.dp)
         GButton(if (state.host.isActive) "Stop Roblox" else "Done", state::stopGame, Modifier.fillMaxWidth(), height = 34.dp)
@@ -179,7 +194,7 @@ private fun ColumnScope.PerfPanel(state: AppState) {
     HDivider()
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row { Text("Frame cap", style = GType.Body, modifier = Modifier.weight(1f)); Text(if (s.fpsUnlock) "Unlocked" else "${s.fpsCap}", style = GType.Mid) }
-        GSlider(s.fpsCap.toFloat(), { v -> state.updateSettings { it.copy(fpsCap = v.toInt()) } }, Modifier.fillMaxWidth(), 30f..144f)
+        GSlider(s.fpsCap.toFloat(), { v -> state.updateSettings { it.copy(fpsCap = v.toInt()) } }, Modifier.fillMaxWidth(), Settings.FPS_CAP_MIN.toFloat()..Settings.FPS_CAP_MAX.toFloat())
         Row { Text("Resolution scale", style = GType.Body, modifier = Modifier.weight(1f)); Text("${(s.resolutionScale * 100).toInt()}%", style = GType.Mid) }
         GSlider(s.resolutionScale, { v -> state.updateSettings { it.copy(resolutionScale = (v * 100).toInt() / 100f) } }, Modifier.fillMaxWidth(), 0.5f..1f)
     }
