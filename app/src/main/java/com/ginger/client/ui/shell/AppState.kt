@@ -206,14 +206,24 @@ class AppState(context: Context) {
         accountLoading = true
         accountError = null
         scope.launch {
-            val profile = withContext(Dispatchers.IO) { RobloxApi.account(cookie) }
-            if (profile == null) {
+            // Only a failed authenticated/ call proves the session is dead. A profile lookup
+            // that fails on a flaky network used to be reported as a rejected cookie and
+            // deleted it, signing the user out for a dropped connection.
+            val live = withContext(Dispatchers.IO) { RobloxApi.authenticated(cookie) != null }
+            if (!live) {
                 accountError = "Roblox rejected that session. Sign in again."
                 cookieStore.clear()
+                accountLoading = false
+                return@launch
+            }
+            cookieStore.save(cookie)
+            val profile = withContext(Dispatchers.IO) { RobloxApi.account(cookie) }
+            if (profile == null) {
+                accountError = "Signed in, but the profile could not be loaded. Check the connection and refresh."
             } else {
-                cookieStore.save(cookie)
                 account = profile
                 accountStore.save(profile)
+                accountError = null
                 signInOpen = false
             }
             accountLoading = false

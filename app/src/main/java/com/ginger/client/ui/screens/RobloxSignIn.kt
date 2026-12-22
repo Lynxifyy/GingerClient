@@ -58,6 +58,10 @@ fun RobloxSignInDialog(onCookie: (String) -> Unit, onDismiss: () -> Unit) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp)).background(Color.White),
                     factory = { ctx ->
+                        // A cookie left over from an earlier session was delivered before the
+                        // user typed anything. Start from a clean jar so only the session this
+                        // login creates can be read.
+                        CookieManager.getInstance().apply { removeAllCookies(null); flush() }
                         WebView(ctx).apply {
                             setBackgroundColor(AndroidColor.WHITE)
                             settings.javaScriptEnabled = true
@@ -68,7 +72,9 @@ fun RobloxSignInDialog(onCookie: (String) -> Unit, onDismiss: () -> Unit) {
                             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                             webViewClient = object : WebViewClient() {
                                 override fun onPageFinished(view: WebView?, url: String?) {
-                                    if (!delivered) readCookie()?.let { delivered = true; onCookie(it) }
+                                    if (delivered || url == null) return
+                                    if (url.contains("/login") || url.contains("newlogin")) return
+                                    readCookie()?.let { delivered = true; onCookie(it) }
                                 }
                             }
                             loadUrl("https://www.roblox.com/login")
@@ -83,6 +89,8 @@ fun RobloxSignInDialog(onCookie: (String) -> Unit, onDismiss: () -> Unit) {
     LaunchedEffect(Unit) {
         while (!delivered) {
             delay(700)
+            val url = web?.url.orEmpty()
+            if (url.contains("/login") || url.contains("newlogin")) continue
             readCookie()?.let { delivered = true; onCookie(it) }
         }
     }
