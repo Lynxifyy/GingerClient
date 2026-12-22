@@ -9,7 +9,9 @@ data class ModuleVisual(val icon: ImageVector, val color: Color)
 fun moduleVisual(id: String, name: String, category: String, icon: String = "", color: String = ""): ModuleVisual {
     if (icon.isNotBlank()) {
         val vector = moduleIcon(icon)
-        val tint = runCatching { Color(android.graphics.Color.parseColor(color)) }.getOrNull() ?: GColor.Blue
+        val tint = color.takeIf { it.isNotBlank() }
+            ?.let { runCatching { Color(android.graphics.Color.parseColor(it)) }.getOrNull() }
+            ?: GColor.Blue
         return ModuleVisual(vector, tint)
     }
     val key = (id + " " + name + " " + category).lowercase()

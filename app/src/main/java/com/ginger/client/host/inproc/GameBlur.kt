@@ -66,7 +66,7 @@ class GameBlur(private val activity: Activity, private val container: FrameLayou
         layer = null
         view.animate().alpha(0f).setDuration(120).withEndAction {
             (view.parent as? ViewGroup)?.removeView(view)
-            view.setRenderEffect(null)
+            if (Build.VERSION.SDK_INT >= 31) view.setRenderEffect(null)
             bitmap?.recycle()
             bitmap = null
         }.start()

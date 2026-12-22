@@ -1,5 +1,6 @@
 package com.ginger.client.host
 
+import android.annotation.SuppressLint
 import android.content.ComponentName
 import android.content.Context
 import android.content.ServiceConnection
@@ -112,6 +113,7 @@ class RobloxHost(context: Context) {
      * Blocking. Creates the display, starts Roblox on it, and returns null on success or a
      * human-readable reason on failure. Call from a background thread.
      */
+    @SuppressLint("WrongConstant") // FLAG_DESTROY_CONTENT_ON_REMOVAL is hidden, not invalid
     fun startBlocking(width: Int, height: Int, dpi: Int, placeId: Long?, shaders: Boolean, onStep: (String) -> Unit): String? = runBlocking {
         if (access() != HostAccess.Ready) return@runBlocking "Shizuku access is not ready"
         stopInternal(killRoblox = false)

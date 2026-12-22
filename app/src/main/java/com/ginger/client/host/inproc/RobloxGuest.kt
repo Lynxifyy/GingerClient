@@ -73,6 +73,7 @@ class RobloxGuest(
         val loader = prepared.loader ?: error("C3 did not create the combined Roblox class loader")
         val resources = guestStep("building Roblox resources") { RobloxResources.create(host, pkg) }
         onStep("C5: resources ${resources.source}")
+        @SuppressLint("ResourceType") // a raw id from Roblox's own resource table, used as a probe
         val stringProbe = runCatching { resources.resources.getString(0x7f1200b2) }.getOrNull()
         onStep("C5: string 0x7f1200b2 ${if (stringProbe != null) "resolved" else "missing"}")
         val kotlin = runCatching { Class.forName("kotlin.text.StringsKt", false, loader) }.getOrNull()
