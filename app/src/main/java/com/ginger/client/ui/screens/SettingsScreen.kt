@@ -54,7 +54,17 @@ fun SettingsScreen(state: AppState) {
                     Section.General -> {
                         SettingRow("Luau modules", "Run enabled modules while Roblox is open") { GToggle(s.luauMods, { v -> set { it.copy(luauMods = v) } }) }
                         SettingRow("Mod menu overlay", "Show the in-game menu shortcut") { GToggle(s.modMenu, { v -> set { it.copy(modMenu = v) } }) }
-                        SettingRow("Shaders", "Real GLES3 post-process: ACES tonemap, sharpen, grade, vignette", last = true) { GToggle(s.shaders, { v -> set { it.copy(shaders = v) } }) }
+                        SettingRow("Shaders", "Real GLES3 post-process: ACES tonemap, sharpen, grade, vignette") { GToggle(s.shaders, { v -> set { it.copy(shaders = v) } }) }
+                        val ctx = androidx.compose.ui.platform.LocalContext.current
+                        val canOverlay = remember { android.provider.Settings.canDrawOverlays(ctx) }
+                        SettingRow("Overlay permission", "Lets the Ginger icon float over Roblox in external mode", last = true) {
+                            if (canOverlay) Tag("Allowed") else GButton("Allow", {
+                                ctx.startActivity(android.content.Intent(
+                                    android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                    android.net.Uri.parse("package:" + ctx.packageName),
+                                ))
+                            }, height = 30.dp)
+                        }
                     }
                     Section.Interface -> {
                         val navNames = mapOf("left" to "Left rail", "right" to "Right rail", "top" to "Top bar", "bottom" to "Bottom bar")
@@ -102,7 +112,7 @@ fun SettingsScreen(state: AppState) {
                     Section.Advanced -> {
                         val access by rememberHostAccess(state.host)
                         SettingRow("Launch mode", "Auto runs Roblox inside Ginger when Shizuku is ready, otherwise opens the Roblox app") {
-                            val names = mapOf("auto" to "Auto", "embedded" to "Embedded only", "external" to "Open Roblox app", "inproc" to "In-process (experimental)")
+                            val names = mapOf("auto" to "Auto", "embedded" to "Embedded only", "external" to "Open Roblox app", "inproc" to "In-process (recommended)")
                             GSelect(names[s.launchMode] ?: "Auto", names.values.toList(), { v -> set { it.copy(launchMode = names.entries.first { e -> e.value == v }.key) } }, Modifier.width(180.dp))
                         }
                         SettingRow("Shizuku", "Needed to run Roblox on a Ginger virtual display") {
@@ -124,7 +134,11 @@ fun SettingsScreen(state: AppState) {
                         InfoRow("Frame source", if (stats.attached) "display vsync" else "engine only")
                         InfoRow("Luau tasks", "${stats.tasks}")
                         InfoRow("Errors", "${stats.errors}", if (stats.errors == 0L) GColor.Green else GColor.Red)
-                        SettingRow("Build", last = true) { Text(state.engine.buildInfo().lineSequence().firstOrNull().orEmpty(), style = GType.Mid, maxLines = 1) }
+                        SettingRow("Build") { Text(state.engine.buildInfo().lineSequence().firstOrNull().orEmpty(), style = GType.Mid, maxLines = 1) }
+                        val ctx2 = androidx.compose.ui.platform.LocalContext.current
+                        SettingRow("Diagnostics", "Real values read from this device, Roblox and the native engine", last = true) {
+                            GButton("Show", { state.inprocReport = com.ginger.client.core.Diagnostics.summary(ctx2, state.engine) }, height = 30.dp)
+                        }
                     }
                 }
             }

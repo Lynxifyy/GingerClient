@@ -58,7 +58,8 @@ private val LaunchModes = listOf(
 fun SetupWizard(state: AppState) {
     val context = LocalContext.current
     val s = state.settings
-    var page by rememberSaveable { mutableIntStateOf(0) }
+    val needsTermsOnly = s.setupComplete && s.tosVersion < com.ginger.client.data.SettingsRepository.TOS_VERSION
+    var page by rememberSaveable { mutableIntStateOf(if (needsTermsOnly) 4 else 0) }
     var language by rememberSaveable { mutableStateOf(s.language) }
     var launchMode by rememberSaveable { mutableStateOf(s.launchMode) }
     var density by rememberSaveable { mutableStateOf(s.density) }
@@ -103,6 +104,7 @@ fun SetupWizard(state: AppState) {
                 modMenu = modMenu,
                 setupComplete = true,
                 tosAcceptedAt = System.currentTimeMillis(),
+                tosVersion = com.ginger.client.data.SettingsRepository.TOS_VERSION,
             )
         }
     }

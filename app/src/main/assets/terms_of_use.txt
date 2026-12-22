@@ -1,6 +1,6 @@
 GingerClient Terms of Use
 
-Last updated: 21 December 2026
+Last updated: 22 December 2026 (revision 2)
 
 PLEASE READ THIS DOCUMENT CAREFULLY. It is a legal agreement between you ("you", "your") and the GingerClient project ("GingerClient", "we", "us", "our"). By installing, launching, or using GingerClient, you confirm that you have read, understood, and agreed to these Terms. If you do not agree, do not install or use GingerClient.
 
@@ -17,6 +17,20 @@ GingerClient does not inject scripts into the Roblox process, does not read or m
 3. YOUR OWN SCRIPTS AND EXPLOITS
 
 You may write your own Luau scripts, modules, or tools. If you create, obtain, or use an exploit, cheat, unauthorized script, executor payload, or other third-party code with GingerClient, or in connection with any game or platform, you do so entirely at your own risk. GingerClient does not author, endorse, supply, or support exploits. We are not responsible for any consequence of your own scripts or exploits, including without limitation: account suspension, account termination, temporary or permanent bans, loss of items, loss of Robux, loss of progress, loss of purchases, device instability, data corruption, legal claims, or any other action taken by Roblox Corporation, a game developer, a platform, an anti-cheat provider, or any other third party. You accept sole responsibility for every script you run and every account you use it with.
+
+3.1 EXPLOITS, EXECUTORS AND THIRD-PARTY SCRIPTS - RISK AND RESPONSIBILITY
+
+An "exploit", "executor", "script hub" or "cheat" is third-party code that changes a game's behaviour or gives an unfair advantage. GingerClient does not ship one and does not include a Roblox script executor. GingerClient cannot inject Luau into the Roblox DataModel, cannot read or write Roblox memory, cannot patch Roblox's native code and cannot bypass anti-cheat. Its Luau runtime is a separate sandbox that can change GingerClient's own performance settings and logs only.
+
+If you nevertheless obtain and run an exploit or executor alongside any game, you accept all of the following risks, and you accept them alone:
+  * Account action. Roblox, game developers and anti-cheat providers may detect, suspend, restrict or permanently terminate your account, remove items or purchases, or revoke access to experiences. Bans are usually final and are not appealed by GingerClient.
+  * Loss of value. Items, Robux, progress, limiteds, memberships, saved data and purchases may be lost and are not refundable by GingerClient.
+  * Malware. Most executors and script hubs are closed-source binaries distributed outside official stores. They can contain spyware, credential stealers, crypto miners, ransomware or remote-access tools. Running one can compromise your Roblox session, your Google account, your messages, your photos, your banking apps and your device.
+  * Instability. Scripts that hook or patch a running game can crash it, corrupt its cache, break future updates or cause data loss.
+  * Legal exposure. Cheating can breach the Roblox Terms of Use, a game's rules, consumer-protection rules or computer-misuse law in some jurisdictions. You are responsible for your own conduct.
+  * No support. GingerClient will not help you install, configure, debug or appeal an exploit or a ban that follows from one, and may refuse support for a device that has been modified by one.
+
+You are responsible for everything you run. If you do not accept these risks in full, do not use an exploit with or near GingerClient.
 
 4. ACCEPTABLE USE
 

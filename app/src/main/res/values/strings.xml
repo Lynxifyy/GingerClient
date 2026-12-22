@@ -4,4 +4,9 @@
     <string name="launch_service_channel">Performance engine</string>
     <string name="launch_service_title">GingerClient engine running</string>
     <string name="launch_service_text">Tuning Roblox performance and Luau modules.</string>
+    <string name="overlay_channel">In-game mod menu</string>
+    <string name="overlay_title">Ginger mod menu ready</string>
+    <string name="overlay_text">Tap the Ginger icon over Roblox to open it.</string>
+    <string name="overlay_stop">Stop</string>
+    <string name="overlay_open">Open mod menu</string>
 </resources>

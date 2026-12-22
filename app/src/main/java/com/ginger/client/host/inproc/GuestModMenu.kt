@@ -43,6 +43,8 @@ class GuestModMenu(
     private val onExit: () -> Unit,
     private val onPauseGame: () -> Unit = {},
     private val onResumeGame: () -> Unit = {},
+    private val showLauncherButton: Boolean = true,
+    private val openOnStart: Boolean = false,
 ) {
     private val main = Handler(Looper.getMainLooper())
     private val settingsRepo = SettingsRepository(activity)
@@ -57,6 +59,7 @@ class GuestModMenu(
     private var ringShown = false
     private var panelSection = -1
     private var statsText: TextView? = null
+    private var scriptText: TextView? = null
     private var moduleBox: LinearLayout? = null
     private var frameLabel: TextView? = null
     private var capLabel: TextView? = null
@@ -76,20 +79,23 @@ class GuestModMenu(
             isClickable = false
             isFocusable = false
         }
+        // The app icon with no plate behind it: the launcher foreground is the ginger mark
+        // on a transparent canvas, so it reads as a floating icon over the game.
         val button = ImageView(activity).apply {
-            setImageResource(R.drawable.ginger_silhouette)
-            setColorFilter(ACCENT)
+            setImageResource(R.drawable.ic_launcher_foreground)
             scaleType = ImageView.ScaleType.FIT_CENTER
-            setPadding(dp(8), dp(8), dp(8), dp(8))
+            setPadding(dp(4), dp(4), dp(4), dp(4))
             contentDescription = "Ginger mod menu"
-            alpha = 0.92f
+            alpha = 0.96f
             setOnClickListener { Log.i("GingerMod", "icon click"); toggle() }
             setOnLongClickListener { Log.i("GingerMod", "icon long click"); showRing(); true }
         }
-        overlay.addView(button, FrameLayout.LayoutParams(dp(52), dp(52), Gravity.TOP or Gravity.END).apply {
-            topMargin = dp(16)
-            marginEnd = dp(14)
-        })
+        if (showLauncherButton) {
+            overlay.addView(button, FrameLayout.LayoutParams(dp(58), dp(58), Gravity.TOP or Gravity.END).apply {
+                topMargin = dp(14)
+                marginEnd = dp(10)
+            })
+        }
         val hud = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -98,17 +104,18 @@ class GuestModMenu(
             setOnClickListener { Log.i("GingerMod", "hud click"); showRing() }
         }
         hud.addView(ImageView(activity).apply {
-            setImageResource(R.drawable.ginger_silhouette)
-            setColorFilter(ACCENT)
+            setImageResource(R.drawable.ic_launcher_foreground)
             scaleType = ImageView.ScaleType.FIT_CENTER
-        }, LinearLayout.LayoutParams(dp(18), dp(18)))
+        }, LinearLayout.LayoutParams(dp(20), dp(20)))
         hud.addView(text("Ginger", 11f, Color.WHITE, bold = true).apply { setPadding(dp(6), 0, dp(8), 0) })
         hudFps = text("-- fps", 10f, 0xFFB8B9C2.toInt()).apply { setPadding(0, 0, dp(8), 0) }
         hud.addView(hudFps)
         hud.addView(text("hold", 9f, 0xFFE8803A.toInt(), bold = true))
-        overlay.addView(hud, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(32), Gravity.TOP or Gravity.START).apply {
-            topMargin = dp(16); marginStart = dp(14)
-        })
+        if (showLauncherButton) {
+            overlay.addView(hud, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(32), Gravity.TOP or Gravity.START).apply {
+                topMargin = dp(16); marginStart = dp(14)
+            })
+        }
         ring = GuestRingMenu(
             activity,
             listOf(
@@ -134,7 +141,7 @@ class GuestModMenu(
         }
         anchor.addView(overlay)
         root = overlay
-        main.post(tick)
+        if (openOnStart) main.post { openPanel(-1) } else main.post(tick)
     }
 
     fun isOpen(): Boolean = isOpen
@@ -331,7 +338,20 @@ class GuestModMenu(
         }
 
         if (modules) {
-            body.addView(section("Luau modules"))
+            body.addView(section("Luau runtime"))
+            body.addView(text("Runs in this Roblox process on Ginger's own Luau VM. Scripts can read stats, change the frame budget and log here; they do not touch Roblox's DataModel.", 11f, 0xFF9395A0.toInt()).apply {
+                setPadding(0, 0, 0, dp(6))
+            })
+            scriptText = text("script output: waiting…", 10.5f, 0xFFB8B9C2.toInt(), mono = true).apply {
+                setPadding(dp(8), dp(6), dp(8), dp(6))
+                background = rounded(0xFF0C0D10.toInt(), 8)
+            }
+            body.addView(scriptText)
+            body.addView(row(
+                smallButton("Run sample script") { runSampleScript() },
+                smallButton("Reload modules") { engine?.reload() },
+            ))
+            body.addView(section("Modules"))
             moduleBox = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
             body.addView(moduleBox)
             populateModules()
@@ -423,6 +443,18 @@ class GuestModMenu(
         }
     }
 
+    /** Proves the VM is live: the log line and the cap change both come back from native. */
+    private fun runSampleScript() {
+        val e = engine ?: return
+        e.runScript(
+            "sample",
+            "ginger.log(1, 'sample script running inside the Roblox process')\n" +
+                "ginger.perf.set('fps_cap', 120)\n" +
+                "ginger.log(1, 'fps cap set to 120 by Luau')\n",
+        )
+        main.postDelayed({ refreshStats() }, 220)
+    }
+
     private fun ensureEngine() {
         if (engine != null) return
         val e = Engine()
@@ -471,6 +503,8 @@ class GuestModMenu(
         }
         statsText?.text = summary
         launcherStats?.text = summary
+        val log = e.log.value.trim().lineSequence().toList().takeLast(8).joinToString("\n")
+        scriptText?.text = if (log.isBlank()) "script output: no output yet" else log
     }
 
     private fun update(transform: (Settings) -> Settings) {
@@ -526,11 +560,12 @@ class GuestModMenu(
         layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(6) }
     }
 
-    private fun text(value: String, size: Float, color: Int, bold: Boolean = false): TextView = TextView(activity).apply {
+    private fun text(value: String, size: Float, color: Int, bold: Boolean = false, mono: Boolean = false): TextView = TextView(activity).apply {
         text = value
         textSize = size
         setTextColor(color)
         if (bold) setTypeface(typeface, Typeface.BOLD)
+        if (mono) typeface = Typeface.MONOSPACE
     }
 
     private fun rounded(color: Int, radius: Int): GradientDrawable = GradientDrawable().apply {

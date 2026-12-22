@@ -24,6 +24,7 @@ import com.ginger.client.host.inproc.launch.LP
 import com.ginger.client.host.inproc.launch.LaunchLogScreen
 import com.ginger.client.host.inproc.launch.LaunchLogStore
 import com.ginger.client.host.inproc.launch.LaunchLoadingScreen
+import com.ginger.client.host.inproc.launch.LaunchText
 import com.ginger.client.host.inproc.launch.LogLevel
 import com.ginger.client.host.inproc.launch.MiniLogcat
 import java.io.File
@@ -176,9 +177,10 @@ class RobloxGuestActivity : Activity() {
         Log.i("GingerRoblox", text)
         stage(text)
         val snapshot = pct
+        val friendly = LaunchText.friendly(text)
         main.post {
             loading.setProgress(snapshot)
-            loading.setStatus(text)
+            loading.setStatus(friendly)
             logScreen.setProgress((snapshot * 100).toInt())
             store.add(text, (snapshot * 100).toInt())
         }

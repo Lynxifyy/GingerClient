@@ -113,6 +113,13 @@ class RobloxHost(context: Context) {
         val flags = DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC or DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY or FLAG_DESTROY_CONTENT_ON_REMOVAL
         if (shaders) {
             val gl = GlCompositor()
+            gl.setGrade(
+                sharp = if (shaders) 0.35f else 0.15f,
+                sat = if (shaders) 1.14f else 1.0f,
+                vig = if (shaders) 1f else 0f,
+                exp = 1.05f,
+                aa = shaders,
+            )
             compositorSurface = gl.start(width, height)
             if (compositorSurface != null) compositor = gl else gl.stop()
         }

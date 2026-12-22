@@ -67,6 +67,26 @@
             android:screenOrientation="fullSensor"
             android:theme="@style/Theme.Ginger" />
 
+        <!-- Mod menu over a game that runs in Roblox's own app (external mode). -->
+        <activity
+            android:name=".host.inproc.GuestOverlayActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:finishOnTaskLaunch="false"
+            android:launchMode="singleTask"
+            android:noHistory="true"
+            android:theme="@style/Theme.Ginger.Overlay"
+            android:windowSoftInputMode="adjustResize" />
+
+        <service
+            android:name=".service.GuestOverlayService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Shows the Ginger mod menu button over Roblox while a game is running." />
+        </service>
+
         <!-- Shizuku hands Ginger its binder through this provider. -->
         <provider
             android:name="rikka.shizuku.ShizukuProvider"

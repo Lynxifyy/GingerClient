@@ -28,7 +28,7 @@ fun GingerApp(state: AppState) {
             val background = if (settings.background == "gradient") {
                 Brush.verticalGradient(listOf(Color(0xFF1A120D), GColor.Bg, Color(0xFF08090B)))
             } else SolidColor(GColor.Bg)
-            if (!settings.setupComplete) {
+            if (!settings.setupComplete || settings.tosVersion < com.ginger.client.data.SettingsRepository.TOS_VERSION) {
                 SetupWizard(state)
             } else {
                 Box(Modifier.fillMaxSize().background(background)) {
@@ -52,7 +52,7 @@ fun GingerApp(state: AppState) {
             }
         }
     }
-    BackHandler(enabled = settings.setupComplete && (state.infoOpen || state.canBack || state.tab == Tab.Game)) {
+    BackHandler(enabled = settings.setupComplete && settings.tosVersion >= com.ginger.client.data.SettingsRepository.TOS_VERSION && (state.infoOpen || state.canBack || state.tab == Tab.Game)) {
         when {
             state.infoOpen -> state.infoOpen = false
             state.tab == Tab.Game -> state.host.sendKey(android.view.KeyEvent.KEYCODE_BACK)

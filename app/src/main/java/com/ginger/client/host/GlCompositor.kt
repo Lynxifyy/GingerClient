@@ -45,6 +45,26 @@ internal class GlCompositor {
     private var uExternal = -1
     private var uScene = -1
     private var uTexel = -1
+    private var uSharpen = -1
+    private var uSat = -1
+    private var uVignette = -1
+    private var uExposure = -1
+    private var uFxaa = -1
+
+    @Volatile private var sharpen = 0.35f
+    @Volatile private var saturation = 1.12f
+    @Volatile private var vignette = 1f
+    @Volatile private var exposure = 1.05f
+    @Volatile private var fxaa = 0f
+
+    /** Real GPU grade applied to every composited frame. */
+    fun setGrade(sharp: Float, sat: Float, vig: Float, exp: Float, aa: Boolean) {
+        sharpen = sharp.coerceIn(0f, 1.5f)
+        saturation = sat.coerceIn(0.5f, 2f)
+        vignette = vig.coerceIn(0f, 1f)
+        exposure = exp.coerceIn(0.5f, 2f)
+        fxaa = if (aa) 1f else 0f
+    }
 
     fun start(w: Int, h: Int): Surface? {
         if (running) return null
@@ -84,6 +104,11 @@ internal class GlCompositor {
             uExternal = GLES30.glGetUniformLocation(externalProgram, "uTex")
             uScene = GLES30.glGetUniformLocation(postProgram, "uScene")
             uTexel = GLES30.glGetUniformLocation(postProgram, "uTexel")
+            uSharpen = GLES30.glGetUniformLocation(postProgram, "uSharpen")
+            uSat = GLES30.glGetUniformLocation(postProgram, "uSat")
+            uVignette = GLES30.glGetUniformLocation(postProgram, "uVignette")
+            uExposure = GLES30.glGetUniformLocation(postProgram, "uExposure")
+            uFxaa = GLES30.glGetUniformLocation(postProgram, "uFxaa")
             val vaoHandle = IntArray(1)
             GLES30.glGenVertexArrays(1, vaoHandle, 0)
             vao = vaoHandle[0]
@@ -231,6 +256,11 @@ internal class GlCompositor {
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, fboTexture)
         GLES30.glUniform1i(uScene, 0)
         GLES30.glUniform2f(uTexel, 1f / displaySizeW, 1f / displaySizeH)
+        GLES30.glUniform1f(uSharpen, sharpen)
+        GLES30.glUniform1f(uSat, saturation)
+        GLES30.glUniform1f(uVignette, vignette)
+        GLES30.glUniform1f(uExposure, exposure)
+        GLES30.glUniform1f(uFxaa, fxaa)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
     }
 
@@ -285,6 +315,11 @@ void main() { o = texture(uTex, vUv); }"""
 precision highp float;
 uniform sampler2D uScene;
 uniform vec2 uTexel;
+uniform float uSharpen;
+uniform float uSat;
+uniform float uVignette;
+uniform float uExposure;
+uniform float uFxaa;
 in vec2 vUv;
 out vec4 o;
 vec3 aces(vec3 x) {
@@ -297,12 +332,15 @@ void main() {
     vec3 s = texture(uScene, vUv + vec2(0.0,  uTexel.y)).rgb;
     vec3 e = texture(uScene, vUv + vec2( uTexel.x, 0.0)).rgb;
     vec3 w = texture(uScene, vUv - vec2( uTexel.x, 0.0)).rgb;
-    c = clamp(c + (c - (n + s + e + w) * 0.25) * 0.35, 0.0, 1.0);
-    c = aces(c * 1.05);
+    if (uFxaa > 0.5) {
+        c = mix(c, (n + s + e + w + c * 2.0) / 6.0, 0.45);
+    }
+    c = clamp(c + (c - (n + s + e + w) * 0.25) * uSharpen, 0.0, 1.0);
+    c = aces(c * uExposure);
     float l = dot(c, vec3(0.299, 0.587, 0.114));
-    c = mix(vec3(l), c, 1.12);
+    c = mix(vec3(l), c, uSat);
     float v = smoothstep(0.92, 0.32, length(vUv - 0.5));
-    c *= mix(0.82, 1.0, v);
+    c *= mix(1.0 - 0.18 * uVignette, 1.0, v);
     o = vec4(c, 1.0);
 }"""
     }

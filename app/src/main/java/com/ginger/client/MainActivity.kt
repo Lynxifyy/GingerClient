@@ -27,6 +27,9 @@ class MainActivity : ComponentActivity() {
             }
         }
         state = AppState(this)
+        intent?.getStringExtra("ginger.tab")?.let { name ->
+            runCatching { com.ginger.client.ui.shell.Tab.valueOf(name) }.getOrNull()?.let(state::go)
+        }
         applyImmersive(state.settings.fullscreen)
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -35,6 +38,14 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             GingerApp(state)
+        }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intent.getStringExtra("ginger.tab")?.let { name ->
+            runCatching { com.ginger.client.ui.shell.Tab.valueOf(name) }.getOrNull()?.let(state::go)
         }
     }
 

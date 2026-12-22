@@ -111,8 +111,9 @@ class RobloxGuest(
             }
         }
         if (placeId != null) {
-            onStep("C5: preparing roblox://placeId=$placeId protocol launch")
-            RobloxProtocol.prepare(loader, intent) { onStep(it) }
+            onStep("C5: preparing the join link for place $placeId")
+            val preparedLink = RobloxProtocol.prepare(loader, intent) { onStep(it) }
+            onStep(if (preparedLink) "Join link ready for place $placeId" else "C5: join link could not be prepared")
         }
         val activity = guestStep("Instrumentation.newActivity($activityName)") { instr.newActivity(loader, activityName, intent) }
         val token = host.window.attributes.token ?: Binder()
@@ -132,7 +133,10 @@ class RobloxGuest(
         guestStep("$activityName.onCreate") { drive(activity, "performCreate", "onCreate") }
         onStep("C5: onStart/onResume")
         guestStep("$activityName.onStart") { drive(activity, "performStart", "onStart") }
-        if (placeId != null) RobloxProtocol.consume(loader) { onStep(it) }
+        if (placeId != null) {
+            val forwarded = RobloxProtocol.consumeIfPending(loader) { onStep(it) }
+            onStep(if (forwarded) "Place link forwarded to Roblox" else "Place link handed to Roblox's own onStart")
+        }
         guestStep("$activityName.onResume") { drive(activity, "performResume", "onResume") }
         val decor = activity.window?.decorView
         if (decor == null) {

@@ -36,7 +36,7 @@ fun GameScreen(state: AppState) {
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(
-            factory = { GameSurface(it, host) },
+            factory = { GameSurface(it, host, state.settings.shaders) },
             modifier = Modifier.align(Alignment.Center).aspectRatio(aspect),
         )
         when (val s = hs) {
@@ -76,9 +76,23 @@ private fun BoxScope.Overlay(text: String) {
  * are mapped back to display pixels.
  */
 @SuppressLint("ViewConstructor")
-private class GameSurface(context: Context, private val host: RobloxHost) : SurfaceView(context), SurfaceHolder.Callback {
+private class GameSurface(context: Context, private val host: RobloxHost, shaders: Boolean) : SurfaceView(context), SurfaceHolder.Callback {
     init {
         holder.setFormat(PixelFormat.RGBA_8888)
+        if (shaders && android.os.Build.VERSION.SDK_INT >= 31) {
+            // Real colour grade on the hosted surface: saturation lift plus a mild contrast
+            // curve, executed by the GPU after Roblox draws.
+            val matrix = android.graphics.ColorMatrix().apply {
+                setSaturation(1.12f)
+                postConcat(android.graphics.ColorMatrix(floatArrayOf(
+                    1.06f, 0f, 0f, 0f, -6f,
+                    0f, 1.06f, 0f, 0f, -6f,
+                    0f, 0f, 1.06f, 0f, -6f,
+                    0f, 0f, 0f, 1f, 0f,
+                )))
+            }
+            setRenderEffect(android.graphics.RenderEffect.createColorFilterEffect(android.graphics.ColorMatrixColorFilter(matrix)))
+        }
         if (host.displayWidth > 0) holder.setFixedSize(host.displayWidth, host.displayHeight)
         holder.addCallback(this)
         isFocusable = false

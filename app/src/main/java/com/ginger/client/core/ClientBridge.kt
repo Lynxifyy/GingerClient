@@ -92,7 +92,11 @@ class RealClientBridge(
             onEvent(LaunchEvent.Failed("Roblox is not installed on this device."))
             return false
         }
-        if (options.launchMode == "inproc") {
+        // "auto" means: use the in-process host unless Shizuku can give us a real virtual
+        // display. That keeps the in-app mod menu available without any extra app.
+        val wantsInproc = options.launchMode == "inproc" ||
+            (options.launchMode == "auto" && host.access() != com.ginger.client.host.HostAccess.Ready)
+        if (wantsInproc) {
             // The in-process host needs libginger's dlopen bridge, not the Luau engine.
             // Starting the engine first made a host failure look like an engine failure.
             onEvent(LaunchEvent.Progress("Starting in-process Roblox host", 0.10f))
@@ -104,6 +108,7 @@ class RealClientBridge(
             onEvent(LaunchEvent.Launched)
             return true
         }
+        if (options.modMenu) com.ginger.client.service.GuestOverlayService.start(context)
         onEvent(LaunchEvent.Progress("Starting engine", 0.05f))
         if (!prepare { step, pct -> onEvent(LaunchEvent.Progress(step, pct)) }) {
             onEvent(LaunchEvent.Failed("Native engine failed to start."))
@@ -140,35 +145,34 @@ class RealClientBridge(
             return false
         }
 
-        val intent = buildLaunchIntent(options.placeId)
-        if (intent == null) {
+        // Start the exact join link first. resolveActivity is deliberately not used as a gate:
+        // package-visibility quirks make it return null even when the exported handler exists.
+        val candidates = com.ginger.client.host.inproc.RobloxLink.candidates(context, options.placeId)
+        if (candidates.isEmpty()) {
             onEvent(LaunchEvent.Failed("Roblox launch intent unavailable."))
             return false
         }
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-        runCatching { context.startActivity(intent) }
-            .onFailure {
-                onEvent(LaunchEvent.Failed("Could not start Roblox: ${it.message}"))
-                return false
+        var lastError: Throwable? = null
+        for ((index, intent) in candidates.withIndex()) {
+            val label = com.ginger.client.host.inproc.RobloxLink.describe(intent)
+            onEvent(LaunchEvent.Progress(if (options.placeId != null && index == 0) "Joining place ${options.placeId}" else "Opening $label", 0.96f))
+            val start = runCatching {
+                context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED))
             }
-        onEvent(LaunchEvent.Launched)
-        return true
+            if (start.isSuccess) {
+                onEvent(LaunchEvent.Progress("Handed off to Roblox ($label)", 1f))
+                onEvent(LaunchEvent.Launched)
+                return true
+            }
+            lastError = start.exceptionOrNull()
+        }
+        onEvent(LaunchEvent.Failed("Could not start Roblox: ${lastError?.message ?: "no activity accepted the link"}"))
+        return false
     }
 
     /** Deep link into a place when we have one, otherwise the plain launcher intent. */
-    internal fun buildLaunchIntent(placeId: Long?): Intent? {
-        if (placeId != null) {
-            val link = Intent(Intent.ACTION_VIEW, android.net.Uri.parse("roblox://placeId=$placeId")).setPackage(ROBLOX_PACKAGE)
-            if (link.resolveActivity(context.packageManager) != null) return link
-        }
-        // Some package-manager builds return null for getLaunchIntentForPackage when the
-        // launcher entry is an activity-alias. The alias is stable across Roblox versions.
-        return context.packageManager.getLaunchIntentForPackage(ROBLOX_PACKAGE)
-            ?: Intent(Intent.ACTION_MAIN)
-                .setClassName(ROBLOX_PACKAGE, "com.roblox.client.startup.LauncherAliasMain")
-                .addCategory(Intent.CATEGORY_LAUNCHER)
-                .takeIf { robloxPackageInstalled() }
-    }
+    internal fun buildLaunchIntent(placeId: Long?): Intent? =
+        com.ginger.client.host.inproc.RobloxLink.candidates(context, placeId).firstOrNull()
 
     override fun stop() {
         host.stop()

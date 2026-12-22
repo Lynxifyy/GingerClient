@@ -21,7 +21,7 @@ data class Settings(
     /** Comma separated local launch profiles; the active one is [profileId]. */
     val profiles: String = "main",
     /** "auto" uses the embedded host when Shizuku is ready, "embedded" insists on it, "external" opens the Roblox app. */
-    val launchMode: String = "auto",
+    val launchMode: String = "inproc",
     /** Hide the system bars and draw under the cutout. */
     val fullscreen: Boolean = true,
     /** "left", "right", "top" or "bottom". */
@@ -42,6 +42,8 @@ data class Settings(
     val language: String = "English",
     /** Epoch millis when the terms were accepted. */
     val tosAcceptedAt: Long = 0L,
+    /** Revision of the terms the user accepted. Bump [SettingsRepository.TOS_VERSION] to re-prompt. */
+    val tosVersion: Int = 0,
 ) {
     val qualityTier: Int
         get() = when (quality) {
@@ -60,6 +62,10 @@ data class Settings(
 }
 
 class SettingsRepository(context: Context) {
+    companion object {
+        /** Bump whenever terms_of_use.txt changes in a way users must re-accept. */
+        const val TOS_VERSION = 2
+    }
     private val prefs = context.getSharedPreferences("ginger.settings", Context.MODE_PRIVATE)
     private val _settings = MutableStateFlow(load())
     val settings: StateFlow<Settings> = _settings.asStateFlow()
@@ -78,7 +84,7 @@ class SettingsRepository(context: Context) {
         reduceMotion = prefs.getBoolean("reduceMotion", false),
         accent = prefs.getString("accent", "ember") ?: "ember",
         profiles = prefs.getString("profiles", "main") ?: "main",
-        launchMode = prefs.getString("launchMode", "auto") ?: "auto",
+        launchMode = prefs.getString("launchMode", "inproc") ?: "inproc",
         fullscreen = prefs.getBoolean("fullscreen", true),
         navPosition = prefs.getString("navPosition", "left") ?: "left",
         navLabels = prefs.getBoolean("navLabels", false),
@@ -91,6 +97,7 @@ class SettingsRepository(context: Context) {
         setupComplete = prefs.getBoolean("setupComplete", false),
         language = prefs.getString("language", "English") ?: "English",
         tosAcceptedAt = prefs.getLong("tosAcceptedAt", 0L),
+        tosVersion = prefs.getInt("tosVersion", 0),
     )
 
     fun update(transform: (Settings) -> Settings) {
@@ -119,6 +126,7 @@ class SettingsRepository(context: Context) {
             .putFloat("fontScale", next.fontScale)
             .putString("background", next.background)
             .putBoolean("showStatusPills", next.showStatusPills)
+            .putInt("tosVersion", next.tosVersion)
             .putString("profileMeta", next.profileMeta)
             .putBoolean("setupComplete", next.setupComplete)
             .putString("language", next.language)
