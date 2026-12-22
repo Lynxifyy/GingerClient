@@ -252,6 +252,9 @@ class RobloxHost(context: Context) {
     fun setShaders(on: Boolean) {
         val vd = display ?: return
         if (on == (compositor != null)) return
+        // Without a view surface there is nothing to switch to: releasing the compositor
+        // would leave the display with no producer at all.
+        if (surface == null) return
         if (on) {
             if (baseWidth <= 0) return
             val gl = GlCompositor()
@@ -263,6 +266,7 @@ class RobloxHost(context: Context) {
             if (target == null) { gl.stop(); return }
             compositor = gl
             compositorSurface = target
+            gl.attach(surface)
             runCatching { vd.surface = target }
         } else {
             runCatching { vd.surface = surface }
