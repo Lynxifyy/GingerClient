@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.view.View
 import android.view.WindowManager
@@ -64,6 +65,7 @@ class RobloxGuestActivity : Activity() {
     private var pkg: RobloxPackage? = null
     private var fallbackLeft = 0
     private var fallbackCancelled = false
+    private var lastBackAt = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -340,6 +342,13 @@ class RobloxGuestActivity : Activity() {
 
     private fun applyImmersive() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        // Without SHORT_EDGES the window is letterboxed away from the notch in landscape
+        // and the game draws into a smaller rect than the display.
+        if (Build.VERSION.SDK_INT >= 28) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
         window.statusBarColor = Color.TRANSPARENT
         window.navigationBarColor = Color.TRANSPARENT
         if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
@@ -386,7 +395,18 @@ class RobloxGuestActivity : Activity() {
             modMenu?.isOpen() == true -> modMenu?.closeFromHost()
             mini.isOpen -> mini.close()
             logVisible -> showLog(false)
-            else -> finish()
+            else -> {
+                // Back belongs to the game first: Roblox answers it with its own leave
+                // flow. A second press inside two seconds closes the host.
+                val now = SystemClock.elapsedRealtime()
+                val guestTookIt = guest?.back() == true
+                if (guestTookIt && now - lastBackAt > 2000) {
+                    lastBackAt = now
+                    Toast.makeText(this, "Back sent to Roblox. Press back again to exit Ginger.", Toast.LENGTH_SHORT).show()
+                } else {
+                    finish()
+                }
+            }
         }
     }
 

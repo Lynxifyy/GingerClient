@@ -441,6 +441,19 @@ class RobloxGuest(
         runCatching { target?.let { lifecycle(it, "onResume") } }
     }
 
+    /**
+     * Sends back to the guest activity so Roblox runs its own leave/confirm flow.
+     * Returns false when there is no guest to send it to.
+     */
+    fun back(): Boolean {
+        val a = target ?: return false
+        return runCatching {
+            @Suppress("DEPRECATION")
+            a.onBackPressed()
+            true
+        }.getOrDefault(false)
+    }
+
     fun stop() {
         runCatching { target?.let { lifecycle(it, "onStop") } }
     }
