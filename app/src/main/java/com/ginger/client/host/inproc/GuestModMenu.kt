@@ -463,6 +463,10 @@ class GuestModMenu(
             append("\ncap ").append(s.fpsCap).append("  ·  scale ").append((s.resolutionScale * 100).toInt()).append("%")
             append("  ·  modules ").append(s.modulesEnabled)
             append("  ·  thermal ").append(s.thermal)
+            if (s.jitterMs > 0.0 || s.smoothness > 0) {
+                append("  ·  jitter ").append("%.2f".format(s.jitterMs)).append(" ms")
+                append("  ·  smoothness ").append(s.smoothness).append("/100")
+            }
             if (!s.attached) append("\nengine running; waiting for display frames")
         }
         statsText?.text = summary

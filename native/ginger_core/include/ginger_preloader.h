@@ -34,6 +34,8 @@ typedef struct ginger_stats {
     uint32_t modules_enabled;
     uint64_t errors;
     double budget_ms;
+    double jitter_ms;
+    uint32_t smoothness;
 } ginger_stats;
 
 uint32_t ginger_abi_version(void);

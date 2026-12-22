@@ -48,6 +48,8 @@ object NativeBridge {
         val errors: Long = 0,
         val budgetMs: Double = 16.67,
         val frames: Long = 0,
+        val jitterMs: Double = 0.0,
+        val smoothness: Int = 0,
     ) {
         val attached: Boolean get() = frames > 0
 
@@ -68,6 +70,8 @@ object NativeBridge {
                     errors = raw[10].toLong(),
                     budgetMs = raw[11],
                     frames = if (raw.size > 12) raw[12].toLong() else 0L,
+                    jitterMs = if (raw.size > 13) raw[13] else 0.0,
+                    smoothness = if (raw.size > 14) raw[14].toInt() else 0,
                 )
             }
         }
