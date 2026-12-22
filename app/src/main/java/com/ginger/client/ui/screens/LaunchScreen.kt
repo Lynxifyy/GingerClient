@@ -136,15 +136,15 @@ private fun ColumnScope.LaunchPanel(state: AppState) {
     Spacer(Modifier.weight(1f))
     HostNotice(state)
     val running = state.launchState is LaunchState.Running
-    // Resolved once per launch mode: a missing libroblox.so used to open the guest and
-    // fail minutes into the boot instead of saying so up front.
-    val blocker = remember(s.launchMode, s.setupComplete) {
+    // Keys include the polled Shizuku access, so granting access in Shizuku clears this
+    // without restarting the app; "auto" never blocks, because the external Roblox app is
+    // always a valid fallback there.
+    val access by rememberHostAccess(state.host)
+    val blocker = remember(s.launchMode, access, s.setupComplete) {
         when {
             !state.bridge.robloxInstalled() -> "Roblox is not installed"
             s.launchMode == "inproc" -> state.bridge.embeddedBlocker()
-            s.launchMode == "auto" && state.host.access() != com.ginger.client.host.HostAccess.Ready ->
-                state.bridge.embeddedBlocker()
-            s.launchMode == "embedded" && state.host.access() != com.ginger.client.host.HostAccess.Ready ->
+            s.launchMode == "embedded" && access != com.ginger.client.host.HostAccess.Ready ->
                 "Embedded mode needs Shizuku running and granted. See Settings > Advanced."
             else -> null
         }
