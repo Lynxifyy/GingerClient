@@ -11,6 +11,26 @@ STUDIO="$ROOT/native/studio_core"
 OUT="$ROOT/app/src/main/jniLibs"
 
 if ! command -v cargo >/dev/null 2>&1; then
+    for dir in "${CARGO_HOME:-$HOME/.cargo}/bin" /usr/local/cargo/bin /workspace/tools/cargo/bin; do
+        if [ -x "$dir/cargo" ]; then
+            PATH="$dir:$PATH"
+            export PATH
+            break
+        fi
+    done
+fi
+if [ -z "${ANDROID_NDK_HOME:-}" ]; then
+    sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+    if [ -n "$sdk" ] && [ -d "$sdk/ndk" ]; then
+        ndk="$(ls -d "$sdk"/ndk/* 2>/dev/null | sort -V | tail -1)"
+        if [ -n "$ndk" ]; then
+            ANDROID_NDK_HOME="$ndk"
+            ANDROID_NDK_ROOT="$ndk"
+            export ANDROID_NDK_HOME ANDROID_NDK_ROOT
+        fi
+    fi
+fi
+if ! command -v cargo >/dev/null 2>&1; then
     echo "[ginger] cargo not found; skipping Rust preloader build"
     exit 0
 fi
