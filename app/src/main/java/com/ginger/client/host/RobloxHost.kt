@@ -12,6 +12,9 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.Surface
 import com.ginger.client.BuildConfig
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -65,9 +68,12 @@ class RobloxHost(context: Context) {
             .processNameSuffix("host").debuggable(BuildConfig.DEBUG).version(BuildConfig.VERSION_CODE).daemon(false)
     }
 
-    /** Size of the virtual display in pixels. Valid while a session exists. */
-    @Volatile var displayWidth = 0; private set
-    @Volatile var displayHeight = 0; private set
+    /**
+     * Size of the virtual display in pixels. Observable: the Game page needs to re-fit its
+     * surface and aspect ratio the moment a session starts, not on the next unrelated change.
+     */
+    var displayWidth by mutableIntStateOf(0); private set
+    var displayHeight by mutableIntStateOf(0); private set
     val isActive: Boolean get() = display != null && _state.value is HostState.Running
 
     // ---------- access ----------

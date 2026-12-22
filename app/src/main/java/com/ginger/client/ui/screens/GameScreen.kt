@@ -36,8 +36,11 @@ fun GameScreen(state: AppState) {
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(
-            factory = { GameSurface(it, host, state.settings.shaders) },
+            factory = { GameSurface(it, host) },
             modifier = Modifier.align(Alignment.Center).aspectRatio(aspect),
+            // The display does not exist when the page is first composed, so the surface
+            // buffer size has to follow it afterwards.
+            update = { view -> view.syncBufferSize() },
         )
         when (val s = hs) {
             is HostState.Starting -> Overlay(s.step)
@@ -76,26 +79,28 @@ private fun BoxScope.Overlay(text: String) {
  * are mapped back to display pixels.
  */
 @SuppressLint("ViewConstructor")
-private class GameSurface(context: Context, private val host: RobloxHost, shaders: Boolean) : SurfaceView(context), SurfaceHolder.Callback {
+private class GameSurface(context: Context, private val host: RobloxHost) : SurfaceView(context), SurfaceHolder.Callback {
+    private var fixedWidth = 0
+    private var fixedHeight = 0
+
     init {
         holder.setFormat(PixelFormat.RGBA_8888)
-        if (shaders && android.os.Build.VERSION.SDK_INT >= 31) {
-            // Real colour grade on the hosted surface: saturation lift plus a mild contrast
-            // curve, executed by the GPU after Roblox draws.
-            val matrix = android.graphics.ColorMatrix().apply {
-                setSaturation(1.12f)
-                postConcat(android.graphics.ColorMatrix(floatArrayOf(
-                    1.06f, 0f, 0f, 0f, -6f,
-                    0f, 1.06f, 0f, 0f, -6f,
-                    0f, 0f, 1.06f, 0f, -6f,
-                    0f, 0f, 0f, 1f, 0f,
-                )))
-            }
-            setRenderEffect(android.graphics.RenderEffect.createColorFilterEffect(android.graphics.ColorMatrixColorFilter(matrix)))
-        }
-        if (host.displayWidth > 0) holder.setFixedSize(host.displayWidth, host.displayHeight)
+        syncBufferSize()
         holder.addCallback(this)
         isFocusable = false
+    }
+
+    /**
+     * Matches the surface buffer to the virtual display so the frame is not resampled twice.
+     * The display usually does not exist yet when the page is composed, hence the update hook.
+     */
+    fun syncBufferSize() {
+        val w = host.displayWidth
+        val h = host.displayHeight
+        if (w <= 0 || h <= 0 || (w == fixedWidth && h == fixedHeight)) return
+        fixedWidth = w
+        fixedHeight = h
+        runCatching { holder.setFixedSize(w, h) }
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) = host.attachSurface(holder.surface)
