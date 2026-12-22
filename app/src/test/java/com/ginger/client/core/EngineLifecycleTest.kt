@@ -131,6 +131,33 @@ class EngineLifecycleTest {
     }
 
     @Test
+    fun aStuckTickAlsoBlocksRestartUntilItReturns() {
+        val fake = FakeNative()
+        val gate = java.util.concurrent.CountDownLatch(1)
+        fake.tickGate = gate
+        val engine = Engine(fake)
+        engine.start()
+        val deadline = System.currentTimeMillis() + 2_000
+        while (fake.ticks.get() == 0 && System.currentTimeMillis() < deadline) Thread.sleep(5)
+
+        engine.stop()
+        engine.start()
+        assertEquals("a second handle was created while the first was still in native", 1, fake.creates.get())
+
+        gate.countDown()
+        val freed = System.currentTimeMillis() + 2_000
+        while (fake.destroys.get() == 0 && System.currentTimeMillis() < freed) Thread.sleep(5)
+        assertEquals(1, fake.destroys.get())
+
+        engine.start()
+        awaitTicks(fake, fake.ticks.get() + 1)
+        assertEquals(2, fake.creates.get())
+        engine.stop()
+        assertEquals(2, fake.destroys.get())
+        assertTrue(fake.violations.isEmpty())
+    }
+
+    @Test
     fun commandsAreNoOpsWithoutAHandle() {
         val fake = FakeNative()
         val engine = Engine(fake)

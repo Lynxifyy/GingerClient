@@ -53,6 +53,14 @@ android {
         buildConfig = true
     }
 
+    testOptions {
+        unitTests {
+            // Stubbed android.* calls return defaults instead of throwing, so classes that
+            // log or read a preference can be exercised on the JVM.
+            isReturnDefaultValues = true
+        }
+    }
+
     externalNativeBuild {
         cmake {
             path = file("../native/ginger_core/CMakeLists.txt")

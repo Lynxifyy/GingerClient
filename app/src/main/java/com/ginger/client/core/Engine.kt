@@ -2,8 +2,10 @@ package com.ginger.client.core
 
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import android.util.Log
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.ReentrantReadWriteLock
 import kotlin.concurrent.read
 import kotlin.concurrent.write
@@ -39,7 +41,7 @@ class Engine(private val native: NativeEngine = GingerNative) {
     /** Frame time and thermal state travel together so a sample never pairs with another tick's thermal. */
     private data class FrameSample(val frameMs: Double, val thermal: Int)
 
-    @Volatile private var pendingSample: FrameSample? = null
+    private val pendingSample = AtomicReference<FrameSample?>(null)
     @Volatile var attached: Boolean = false
         private set
 
@@ -49,8 +51,13 @@ class Engine(private val native: NativeEngine = GingerNative) {
     @Synchronized
     fun start() {
         if (running || !native.available) return
-        // A tick thread that outlived its join still owns its handle.
-        if (thread?.isAlive == true) return
+        // A tick thread that outlived its join still owns its handle; a second handle
+        // would leave the old one unreachable but allocated.
+        val previous = thread
+        if (previous != null) {
+            if (previous.isAlive) return
+            thread = null
+        }
         val fresh = native.create()
         if (fresh == 0L) return
         handle.set(fresh)
@@ -64,16 +71,14 @@ class Engine(private val native: NativeEngine = GingerNative) {
     @Synchronized
     fun stop() {
         running = false
-        val worker = thread
-        if (worker != null) {
-            worker.interrupt()
-            // The loop frees the handle on the way out. A stuck tick keeps the
-            // handle alive instead of destroying memory it is still using.
-            runCatching { worker.join(2000) }
-        }
-        thread = null
+        val worker = thread ?: return
+        worker.interrupt()
+        // The loop frees the handle on the way out. A stuck tick keeps the handle
+        // alive, and the thread reference stays so start() cannot create a second one.
+        runCatching { worker.join(2000) }
+        if (worker.isAlive) Log.w(TAG, "tick thread is stuck; keeping its handle")
         attached = false
-        pendingSample = null
+        pendingSample.set(null)
     }
 
     private fun loop(owned: Long) {
@@ -91,9 +96,8 @@ class Engine(private val native: NativeEngine = GingerNative) {
                 lock.read {
                     if (handle.get() == owned) {
                         native.tick(owned, dt)
-                        pendingSample?.let { sample ->
+                        pendingSample.getAndSet(null)?.let { sample ->
                             native.reportFrame(owned, sample.frameMs, sample.thermal)
-                            pendingSample = null
                             attached = true
                         }
                     }
@@ -148,7 +152,7 @@ class Engine(private val native: NativeEngine = GingerNative) {
     }
 
     fun reportGameFrame(frameMs: Double, thermal: Int) {
-        pendingSample = FrameSample(frameMs, thermal)
+        pendingSample.set(FrameSample(frameMs, thermal))
     }
 
     private inline fun withHandle(block: (Long) -> Unit) {
@@ -181,4 +185,8 @@ class Engine(private val native: NativeEngine = GingerNative) {
 
     fun buildInfo(): String =
         if (native.available) runCatching { native.buildInfo() }.getOrDefault("native engine error") else "native engine not built"
+
+    private companion object {
+        const val TAG = "GingerEngine"
+    }
 }
