@@ -31,6 +31,13 @@ object NativeBridge {
     external fun nativeLog(handle: Long): String
     external fun nativeModules(handle: Long): String
     external fun nativeBuildInfo(): String
+    // ---- Luau executor (see LuauExec) -------------------------------------
+    external fun nativeLuauScan(path: String): String
+    external fun nativeLuauAttach(path: String): String
+    external fun nativeLuauExecute(source: String)
+    external fun nativeLuauStatus(): String
+    external fun nativeLuauDetach()
+
     /** dlopen(RTLD_GLOBAL) a foreign library; returns null on success or the linker error. */
     external fun nativeDlopenGlobal(path: String): String?
 

@@ -15,6 +15,8 @@ add_library(ginger_core_pure STATIC
     src/inject/maps.cpp
     src/inject/trampoline.cpp
     src/inject/injector.cpp
+    src/inject/sigscan.cpp
+    src/inject/hook.cpp
     src/gfx/post_process.cpp
     src/perf/thermal.cpp
     src/perf/frame_pacer.cpp
@@ -28,6 +30,13 @@ endif()
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     target_compile_options(ginger_core_pure PRIVATE -Werror=return-type)
 endif()
+
+# ---- Luau executor (compile + in-VM dispatch) --------------------------------
+set(GINGER_LUAU_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/luau")
+add_subdirectory("${GINGER_LUAU_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/luau")
+add_library(ginger_luau STATIC src/luau/bridge.cpp)
+target_link_libraries(ginger_luau PUBLIC ginger_core_pure luau)
+target_include_directories(ginger_luau PUBLIC include src)
 
 # ---- engine (wraps the Rust ABI) ---------------------------------------------
 add_library(ginger_core STATIC src/engine.cpp)
@@ -68,7 +77,7 @@ if(ANDROID)
     # resolved at runtime with dlopen, so this build does not link it.
     add_library(ginger SHARED src/engine.cpp src/jni/bridge.cpp)
     target_include_directories(ginger PRIVATE include src)
-    target_link_libraries(ginger PRIVATE ginger_core_pure log android EGL GLESv3 dl)
+    target_link_libraries(ginger PRIVATE ginger_core_pure ginger_luau log android EGL GLESv3 dl)
 
     # Dear ImGui mod menu. Loaded by the injected payload, not by the launcher
     # process, so it is a separate .so with its own JNI surface.
@@ -108,9 +117,31 @@ add_executable(ginger_core_tests
     tests/test_frame_pacer.cpp
     tests/test_log.cpp
     tests/test_touch_queue.cpp
+    tests/test_sigscan.cpp
+    tests/test_hook.cpp
 )
-target_link_libraries(ginger_core_tests PRIVATE ginger_core_pure Threads::Threads)
+target_link_libraries(ginger_core_tests PRIVATE ginger_core_pure Threads::Threads ${CMAKE_DL_LIBS})
 add_test(NAME ginger_core_pure COMMAND ginger_core_tests)
+
+# A Luau host with hidden, stripped symbols: the bridge has to find its way
+# around it exactly like it has to inside libroblox.so.
+add_library(luau_fixture MODULE tests/fixture/luau_fixture.cpp)
+target_link_libraries(luau_fixture PRIVATE luau Threads::Threads)
+set_target_properties(luau_fixture PROPERTIES
+    CXX_VISIBILITY_PRESET hidden
+    POSITION_INDEPENDENT_CODE ON
+    PREFIX "lib"
+    LINK_FLAGS "-Wl,-s")
+
+add_executable(ginger_luau_tests
+    tests/test_main.cpp
+    tests/test_luau_bridge.cpp
+)
+target_link_libraries(ginger_luau_tests PRIVATE ginger_luau Threads::Threads ${CMAKE_DL_LIBS})
+add_dependencies(ginger_luau_tests luau_fixture)
+target_compile_definitions(ginger_luau_tests PRIVATE
+    GINGER_LUAU_FIXTURE="$<TARGET_FILE:luau_fixture>")
+add_test(NAME ginger_luau COMMAND ginger_luau_tests)
 
 if(GINGER_WITH_RUST AND TARGET ginger_preloader)
     add_executable(ginger_engine_tests

@@ -73,6 +73,13 @@ its types across the boundary: the seam is a small C ABI in
   real dual-Kawase backdrop blur, vendored Dear ImGui, built as `libginger_menu.so`. It is
   intended to be called from the injected render hook (see
   `native/ginger_core/src/menu/integration_android.cpp`).
+- **In-game Luau executor** — a signature scanner finds the Luau core inside
+  the `libroblox.so` Ginger launched (`luau_load`, `lua_pcall`, `luaD_pcall`,
+  `luaG_runerror`) from `.eh_frame_hdr` + string xrefs, a relocating hook patches
+  `luau_load`/`luaD_pcall`, and chunks from the Studio editor run inside the
+  game's own `lua_State` with `Run in game`. Verified end-to-end against a
+  stripped Luau VM fixture in `ctest`; see
+  [docs/LUAU_EXECUTOR.md](docs/LUAU_EXECUTOR.md).
 - **Bundled Luau modules** — anti-AFK, FOV, clean HUD, FPS booster, fullbright,
   particle trim, render distance, shadow killer. Add your own from the Studio
   tab or drop a `.json` + `.luau` pair into the app's `files/modules` folder.

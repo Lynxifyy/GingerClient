@@ -12,6 +12,7 @@ import com.ginger.client.core.ClientBridge
 import com.ginger.client.core.Engine
 import com.ginger.client.core.LaunchEvent
 import com.ginger.client.core.LaunchOptions
+import com.ginger.client.core.LuauExec
 import com.ginger.client.core.RealClientBridge
 import com.ginger.client.data.Experience
 import com.ginger.client.data.ExperienceStore
@@ -60,6 +61,7 @@ class AppState(context: Context) {
     val accountStore = RobloxAccountStore(context)
     val cookieStore = RobloxCookieStore(context)
     val engine = Engine()
+    var gameVmStatus by mutableStateOf("not attached")
     val host = com.ginger.client.host.RobloxHost(context)
     val bridge: ClientBridge = RealClientBridge(context, engine, settingsRepo, moduleStore, host)
     val appContext: Context = context.applicationContext
@@ -335,6 +337,21 @@ class AppState(context: Context) {
 
     fun runSnippet(source: String) {
         engine.runScript("studio", source)
+    }
+
+    /** Queue a chunk for the game's own Luau VM (see core/LuauExec). */
+    fun runInGame(source: String) {
+        LuauExec.execute(source)
+        gameVmStatus = LuauExec.status()
+    }
+
+    /** Probe librosblox.so for the Luau anchors this build exposes. */
+    fun attachGameVm() {
+        gameVmStatus = "scanning..."
+        scope.launch {
+            val report = LuauExec.scan(appContext)
+            gameVmStatus = if (report.startsWith("ok")) LuauExec.attach(appContext) else report
+        }
     }
 
     fun launch() {

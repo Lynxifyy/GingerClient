@@ -159,6 +159,52 @@ void emit_jump_aarch64(uint32_t* dst, uint64_t target) {
     std::memcpy(&dst[2], &t, sizeof(uint64_t));
 }
 
+namespace {
+
+// Length of the ModRM/SIB/displacement tail, plus the offset of a RIP-relative
+// displacement (-1 when the operand is not PC-relative).
+bool decode_modrm(const uint8_t* p, size_t available, size_t pos, size_t* end, int* disp_off) {
+    if (pos >= available) return false;
+    const uint8_t modrm = p[pos];
+    const uint8_t mod = modrm >> 6;
+    const uint8_t rm = modrm & 7;
+    size_t n = pos + 1;
+    bool rip = false;
+    if (mod != 3 && rm == 4) {
+        if (n >= available) return false;
+        const uint8_t sib = p[n++];
+        if (mod == 0 && (sib & 7) == 5) {
+            rip = true;
+            n += 4;
+        }
+    }
+    if (mod == 0 && rm == 5) {
+        rip = true;
+        n += 4;
+    } else if (mod == 1) {
+        n += 1;
+    } else if (mod == 2) {
+        n += 4;
+    }
+    if (n > available) return false;
+    *end = n;
+    *disp_off = rip ? static_cast<int>(n - 4) : -1;
+    return true;
+}
+
+bool has_modrm(uint8_t op) {
+    switch (op) {
+        case 0x89: case 0x8B: case 0x8D: case 0x01: case 0x03: case 0x09: case 0x0B:
+        case 0x21: case 0x29: case 0x2B: case 0x31: case 0x33: case 0x39: case 0x3B:
+        case 0x85: case 0x63: case 0xFF: case 0x8F: case 0x87:
+            return true;
+        default:
+            return false;
+    }
+}
+
+}  // namespace
+
 bool relocate_x86_64(const uint8_t* src, size_t available, uint64_t src_addr, uint64_t dst_addr,
                      size_t want, std::vector<uint8_t>& out, size_t* consumed, std::string* err) {
     out.clear();
@@ -168,113 +214,129 @@ bool relocate_x86_64(const uint8_t* src, size_t available, uint64_t src_addr, ui
             if (err) *err = "prologue shorter than requested";
             return false;
         }
-        const uint8_t* p = src + i;
-        uint64_t addr = src_addr + i;
-        uint8_t op = p[0];
-
-        // push/pop reg (1 byte)
-        if (op == 0x55 || op == 0x5D || (op >= 0x50 && op <= 0x57) || (op >= 0x58 && op <= 0x5F)) {
-            out.push_back(op);
-            i += 1;
-            continue;
-        }
-        // REX.W + (mov r/m, r | mov r, r/m | lea | sub | add | and)
-        if (op == 0x48 && i + 2 < available) {
-            uint8_t op2 = p[1];
-            uint8_t modrm = p[2];
-            uint8_t mod = modrm >> 6;
-            uint8_t rm = modrm & 7;
-            if (op2 == 0x89 || op2 == 0x8B || op2 == 0x8D || op2 == 0x83 || op2 == 0x81 || op2 == 0x05) {
-                size_t len = 3;
-                int64_t disp_off = -1;
-                if (mod == 0 && rm == 5) {  // RIP-relative
-                    disp_off = 3;
-                    len += 4;
-                } else if (mod == 1) {
-                    len += 1;
-                } else if (mod == 2) {
-                    len += 4;
-                }
-                if (op2 == 0x83) len += 1;
-                if (op2 == 0x81) len += 4;
-                if (i + len > available) {
-                    if (err) *err = "truncated instruction";
-                    return false;
-                }
-                std::vector<uint8_t> copy(p, p + len);
-                if (disp_off >= 0) {
-                    int32_t disp;
-                    std::memcpy(&disp, p + disp_off, 4);
-                    int64_t target = static_cast<int64_t>(addr + len) + disp;
-                    int64_t new_disp = target - static_cast<int64_t>(dst_addr + out.size() + len);
-                    if (!fits(new_disp, 32)) {
-                        if (err) *err = "rip-relative displacement out of range";
-                        return false;
-                    }
-                    int32_t nd = static_cast<int32_t>(new_disp);
-                    std::memcpy(&copy[disp_off], &nd, 4);
-                }
-                out.insert(out.end(), copy.begin(), copy.end());
-                i += len;
+        const size_t insn_start = i;
+        bool rex_w = false;
+        while (i < available) {
+            const uint8_t b = src[i];
+            if (b == 0x66 || b == 0xF2 || b == 0xF3 || b == 0x64 || b == 0x65 || b == 0x2E || b == 0x3E || b == 0x67) {
+                ++i;
                 continue;
             }
+            if (b >= 0x40 && b <= 0x4F) {
+                rex_w = (b & 0x08) != 0;
+                ++i;
+                continue;
+            }
+            break;
         }
-        // jmp rel32 / call rel32
-        if (op == 0xE9 || op == 0xE8) {
-            if (i + 5 > available) {
+        if (i >= available) {
+            if (err) *err = "truncated prefixes";
+            return false;
+        }
+        const uint8_t op = src[i++];
+        int disp_off = -1;
+        size_t end = i;
+
+        if (op == 0x0F) {
+            if (i >= available) {
+                if (err) *err = "truncated 0f opcode";
+                return false;
+            }
+            const uint8_t op2 = src[i++];
+            if (op2 == 0x1E) {  // endbr64 / hint
+                if (i < available) ++i;
+            } else {
+                if (!decode_modrm(src, available, i, &end, &disp_off)) {
+                    if (err) *err = "truncated 0f operand";
+                    return false;
+                }
+                i = end;
+            }
+        } else if ((op >= 0x50 && op <= 0x5F) || op == 0x90 || op == 0x98 || op == 0x99 || op == 0xCC) {
+            // push/pop/nop/cdq
+        } else if (op >= 0xB8 && op <= 0xBF && rex_w) {
+            i += 8;  // movabs r64, imm64
+            if (i > available) {
+                if (err) *err = "truncated movabs";
+                return false;
+            }
+        } else if (op == 0x83) {
+            if (!decode_modrm(src, available, i, &end, &disp_off)) {
+                if (err) *err = "truncated 83";
+                return false;
+            }
+            i = end + 1;
+        } else if (op == 0x81 || op == 0xC7) {
+            if (!decode_modrm(src, available, i, &end, &disp_off)) {
+                if (err) *err = "truncated 81";
+                return false;
+            }
+            i = end + 4;
+        } else if (has_modrm(op)) {
+            if (!decode_modrm(src, available, i, &end, &disp_off)) {
+                if (err) *err = "truncated modrm operand";
+                return false;
+            }
+            i = end;
+        } else if (op == 0xE8 || op == 0xE9) {
+            if (i + 4 > available) {
                 if (err) *err = "truncated rel32";
                 return false;
             }
-            int32_t rel;
-            std::memcpy(&rel, p + 1, 4);
-            int64_t target = static_cast<int64_t>(addr + 5) + rel;
-            int64_t new_rel = target - static_cast<int64_t>(dst_addr + out.size() + 5);
+            int32_t rel = 0;
+            std::memcpy(&rel, src + i, 4);
+            const int64_t target = static_cast<int64_t>(src_addr + i + 4) + rel;
+            const int64_t new_rel = target - static_cast<int64_t>(dst_addr + out.size() + (i - insn_start) + 4);
             if (!fits(new_rel, 32)) {
                 if (err) *err = "rel32 out of range";
                 return false;
             }
-            out.push_back(op);
-            int32_t nr = static_cast<int32_t>(new_rel);
-            const uint8_t* b = reinterpret_cast<const uint8_t*>(&nr);
-            out.insert(out.end(), b, b + 4);
-            i += 5;
+            std::vector<uint8_t> copy(src + insn_start, src + i + 4);
+            const int32_t nr = static_cast<int32_t>(new_rel);
+            std::memcpy(copy.data() + (i - insn_start), &nr, 4);
+            out.insert(out.end(), copy.begin(), copy.end());
+            i += 4;
             continue;
+        } else {
+            if (err) {
+                char buf[64];
+                std::snprintf(buf, sizeof(buf), "unsupported x86 opcode 0x%02x", op);
+                *err = buf;
+            }
+            return false;
         }
-        // jmp rel8
-        if (op == 0xEB) {
-            if (i + 2 > available) {
-                if (err) *err = "truncated rel8";
+
+        if (i > available) {
+            if (err) *err = "truncated instruction";
+            return false;
+        }
+        std::vector<uint8_t> copy(src + insn_start, src + i);
+        if (disp_off >= 0) {
+            const size_t rel = static_cast<size_t>(disp_off) - (i - insn_start);
+            const size_t at = copy.size() + rel - 4;
+            int32_t disp = 0;
+            std::memcpy(&disp, copy.data() + at, 4);
+            const int64_t target = static_cast<int64_t>(src_addr + i) + disp;
+            const int64_t nd = target - static_cast<int64_t>(dst_addr + out.size() + copy.size());
+            if (!fits(nd, 32)) {
+                if (err) *err = "rip-relative displacement out of range";
                 return false;
             }
-            int8_t rel = static_cast<int8_t>(p[1]);
-            int64_t target = static_cast<int64_t>(addr + 2) + rel;
-            int64_t new_rel = target - static_cast<int64_t>(dst_addr + out.size() + 2);
-            if (!fits(new_rel, 8)) {
-                if (err) *err = "rel8 out of range";
-                return false;
-            }
-            out.push_back(op);
-            out.push_back(static_cast<uint8_t>(static_cast<int8_t>(new_rel)));
-            i += 2;
-            continue;
+            const int32_t v = static_cast<int32_t>(nd);
+            std::memcpy(copy.data() + at, &v, 4);
         }
-        if (err) {
-            char buf[64];
-            std::snprintf(buf, sizeof(buf), "unsupported x86 opcode 0x%02x", op);
-            *err = buf;
-        }
-        return false;
+        out.insert(out.end(), copy.begin(), copy.end());
     }
     if (consumed) *consumed = i;
     return true;
 }
 
 void emit_jump_x86_64(uint8_t* dst, uint64_t target) {
-    dst[0] = 0x48;
-    dst[1] = 0xB8;  // MOVABS RAX, imm64
-    std::memcpy(dst + 2, &target, 8);
-    dst[10] = 0xFF;
-    dst[11] = 0xE0;  // JMP RAX
+    dst[0] = 0xFF;  // JMP qword ptr [rip+disp32]
+    dst[1] = 0x25;
+    const int32_t zero = 0;
+    std::memcpy(dst + 2, &zero, sizeof(zero));
+    std::memcpy(dst + 6, &target, sizeof(uint64_t));
 }
 
 }  // namespace ginger::hook

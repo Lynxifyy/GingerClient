@@ -30,8 +30,9 @@ constexpr size_t kJumpSizeAarch64 = 16;
 bool relocate_x86_64(const uint8_t* src, size_t available, uint64_t src_addr, uint64_t dst_addr,
                      size_t want, std::vector<uint8_t>& out, size_t* consumed, std::string* err);
 
-// 12-byte absolute jump: `MOVABS RAX, target ; JMP RAX`.
+// 14-byte absolute jump: `JMP qword ptr [rip+0] ; .quad target`. Register-free,
+// which matters because the jump replaces a prologue whose registers are live.
 void emit_jump_x86_64(uint8_t* dst, uint64_t target);
-constexpr size_t kJumpSizeX86_64 = 12;
+constexpr size_t kJumpSizeX86_64 = 14;
 
 }  // namespace ginger::hook

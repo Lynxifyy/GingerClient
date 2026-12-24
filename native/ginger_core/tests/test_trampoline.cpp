@@ -72,15 +72,16 @@ TEST(trampoline_rejects_far_branch) {
 }
 
 TEST(trampoline_emit_jump_x86_64) {
-    uint8_t buf[12] = {0};
+    uint8_t buf[14] = {0};
     ginger::hook::emit_jump_x86_64(buf, 0x1122334455667788ull);
-    CHECK_EQ(buf[0], 0x48);
-    CHECK_EQ(buf[1], 0xB8);
+    CHECK_EQ(buf[0], 0xFF);
+    CHECK_EQ(buf[1], 0x25);
+    int32_t disp = 1;
+    std::memcpy(&disp, buf + 2, 4);
+    CHECK_EQ(disp, 0);
     uint64_t t = 0;
-    std::memcpy(&t, buf + 2, 8);
+    std::memcpy(&t, buf + 6, 8);
     CHECK_EQ(t, 0x1122334455667788ull);
-    CHECK_EQ(buf[10], 0xFF);
-    CHECK_EQ(buf[11], 0xE0);
 }
 
 TEST(trampoline_host_arch_is_known) {

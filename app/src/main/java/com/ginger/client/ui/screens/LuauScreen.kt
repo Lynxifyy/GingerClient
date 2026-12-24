@@ -125,14 +125,17 @@ fun ColumnScope.ModuleEditor(state: AppState, module: LuauModule, modifier: Modi
         if (module.builtIn) Tag("Built in", false)
     }
     LuauEditor(src, { src = it }, modifier.fillMaxWidth(), readOnly = module.builtIn)
+    Text("In-game VM: ${state.gameVmStatus}", style = GType.Mid, maxLines = 2)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         GButton("Run", { state.runSnippet(src) }, icon = GI.Play, kind = BtnKind.Primary)
+        GButton("Run in game", { state.runInGame(src) }, icon = GI.Play)
         if (module.builtIn) {
             GButton("Duplicate", { state.saveModule(module.copy(id = "user_${System.currentTimeMillis()}", name = "${module.name} copy", builtIn = false, author = "You", source = src)) }, icon = GI.Copy)
         } else {
             GButton("Save", { state.saveModule(module.copy(source = src)) }, icon = GI.Check)
             IconBtn(GI.Trash, "Delete", { state.deleteModule(module.id); onDeleted() }, size = 36.dp)
         }
+        IconBtn(GI.Refresh, "Find the game VM", { state.attachGameVm() }, size = 36.dp)
     }
 }
 

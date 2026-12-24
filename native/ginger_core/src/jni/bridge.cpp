@@ -10,7 +10,13 @@
 #include <cstring>
 #include <string>
 
+#include <fstream>
+#include <sstream>
+
 #include "ginger_core.h"
+#include "inject/maps.hpp"
+#include "inject/sigscan.hpp"
+#include "luau/bridge.hpp"
 
 namespace {
 
@@ -20,6 +26,19 @@ ginger::Engine* engine(jlong handle) {
 
 jstring to_jstring(JNIEnv* env, const std::string& s) {
     return env->NewStringUTF(s.c_str());
+}
+
+std::string module_base(const std::string& path) {
+    std::ifstream in("/proc/self/maps");
+    std::stringstream buf;
+    buf << in.rdbuf();
+    const auto all = ginger::maps::parse_string(buf.str());
+    const std::string name = path.substr(path.find_last_of('/') + 1);
+    uint64_t bias = 0;
+    if (!ginger::maps::module_bias(all, name, &bias)) return "not mapped";
+    char out[64];
+    std::snprintf(out, sizeof(out), "%llu", static_cast<unsigned long long>(bias));
+    return out;
 }
 
 }  // namespace
@@ -175,6 +194,72 @@ JNIEXPORT jstring JNICALL Java_com_ginger_client_core_NativeBridge_nativeDlopenG
     if (handle != nullptr) return nullptr;
     const char* err = dlerror();
     return to_jstring(env, err ? err : "dlopen failed");
+}
+
+// ---- Luau executor -------------------------------------------------------
+// The scanner runs over the on-disk copy of the module; the hook and the VM
+// calls use the runtime addresses (link-time vaddr + load bias).
+
+JNIEXPORT jstring JNICALL Java_com_ginger_client_core_NativeBridge_nativeLuauScan(JNIEnv* env, jclass, jstring path) {
+    if (path == nullptr) return to_jstring(env, "no path");
+    const char* p = env->GetStringUTFChars(path, nullptr);
+    std::string file = p ? p : "";
+    if (p) env->ReleaseStringUTFChars(path, p);
+    if (file.empty()) return to_jstring(env, "no path");
+
+    auto image = ginger::sig::Image::open(file, 0);
+    if (!image.valid()) return to_jstring(env, "image: " + image.error());
+    const auto report = ginger::luau::scan(image);
+    return to_jstring(env, std::string(report.ok ? "ok " : "partial ") + report.note + " " +
+                               report.offsets.describe() + " base=" + module_base(file));
+}
+
+JNIEXPORT jstring JNICALL Java_com_ginger_client_core_NativeBridge_nativeLuauAttach(JNIEnv* env, jclass, jstring path) {
+    if (path == nullptr) return to_jstring(env, "no path");
+    const char* p = env->GetStringUTFChars(path, nullptr);
+    std::string file = p ? p : "";
+    if (p) env->ReleaseStringUTFChars(path, p);
+
+    std::ifstream in("/proc/self/maps");
+    std::stringstream buf;
+    buf << in.rdbuf();
+    const auto all = ginger::maps::parse_string(buf.str());
+    const std::string name = file.substr(file.find_last_of('/') + 1);
+    uint64_t bias = 0;
+    if (!ginger::maps::module_bias(all, name, &bias)) return to_jstring(env, "not mapped: " + name);
+
+    auto image = ginger::sig::Image::open(file, bias);
+    if (!image.valid()) return to_jstring(env, "image: " + image.error());
+    const auto report = ginger::luau::scan(image);
+    if (!report.ok) return to_jstring(env, "no anchors: " + report.note);
+    std::string err;
+    if (!ginger::luau::Bridge::instance().attach(image, report.offsets, &err)) {
+        return to_jstring(env, "attach failed: " + err);
+    }
+    return to_jstring(env, "attached " + report.offsets.describe());
+}
+
+JNIEXPORT void JNICALL Java_com_ginger_client_core_NativeBridge_nativeLuauExecute(JNIEnv* env, jclass, jstring source) {
+    if (source == nullptr) return;
+    const char* s = env->GetStringUTFChars(source, nullptr);
+    if (s) {
+        ginger::luau::Bridge::instance().push(s);
+        env->ReleaseStringUTFChars(source, s);
+    }
+}
+
+JNIEXPORT jstring JNICALL Java_com_ginger_client_core_NativeBridge_nativeLuauStatus(JNIEnv* env, jclass) {
+    auto& bridge = ginger::luau::Bridge::instance();
+    char buf[320];
+    std::snprintf(buf, sizeof(buf), "attached=%d state=%llx ran=%zu pending=%zu status=%s",
+                  bridge.attached() ? 1 : 0,
+                  static_cast<unsigned long long>(bridge.state()),
+                  bridge.executed(), bridge.pending(), bridge.status().c_str());
+    return to_jstring(env, buf);
+}
+
+JNIEXPORT void JNICALL Java_com_ginger_client_core_NativeBridge_nativeLuauDetach(JNIEnv*, jclass) {
+    ginger::luau::Bridge::instance().detach();
 }
 
 }  // extern "C"
