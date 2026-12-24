@@ -2,8 +2,12 @@
 
 GingerClient ships two Luau runtimes:
 
-* the **studio runtime** — its own vendored Luau (`native/third_party/luau`) used by
-  the module editor and the preloader (`Engine::run_script`);
+* the **studio runtime** — the Luau VM embedded in the Rust preloader through
+  `mlua`'s `luau` feature, reached by `Engine::run_script` → `ginger_queue_run_script`
+  (metatables, backtick interpolation, `continue`, compound assignment, coroutines,
+  `string.split`, `table.freeze` all work: verified against the shipped
+  `libginger_preloader.a`); the vendored `native/third_party/luau` in this tree is the
+  compiler used by the bridge;
 * the **in-game runtime** — a bridge into the Luau core that already lives inside the
   Roblox client Ginger launched (`native/ginger_core/src/luau/bridge.cpp`).
 
@@ -107,6 +111,10 @@ real Luau machine code, not on mocks.
   per-build offset table added to `Offsets` — attaching on a guess is never attempted.
 * **arm64 is untested.** The relocator has an AArch64 path from the preloader work, but
   the extracted Roblox APK only ships `x86_64`, so the ARM path has no fixture yet.
+* **ARMv7.** The 2.751.1587 bundle in `Roblox-Apks-for-research` V1 is
+  armeabi-v7a only; `src/inject` has no Thumb-2 relocator or ARM decoder yet, and
+  that build's undump strings are unreferenced too (see
+  [ROBLOX-APK-2.751.1587.md](ROBLOX-APK-2.751.1587.md)).
 * **Bytecode compatibility.** Chunks are compiled with the vendored 0.663 compiler. A
   client whose Luau is newer will reject them in `luau_load` (status:
   `undump rejected the chunk (bytecode version)`), which is the expected failure mode.
