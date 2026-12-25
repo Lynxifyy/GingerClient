@@ -182,16 +182,31 @@ ScanReport scan(const sig::Image& img, bool use_symbols) {
     // memory primitives that share the shape above are called from everywhere, so
     // the candidate with the fewest callers wins.
     if (r.offsets.load != 0) {
-        uint64_t best_d = 0, best_p = 0;
-        size_t best_callers = SIZE_MAX;
-        uint64_t best_span = UINT64_MAX;
+        // Only a single consistent candidate pair is accepted. A wrong pick here
+        // would be called with lua_pcall's signature and take the game down, so
+        // ambiguity has to fail closed and be reported instead of guessed.
+        uint64_t pair_d = 0, pair_p = 0;
+        size_t pairs = 0;
         for (uint64_t cand : img.callees(r.offsets.load)) {
             if (img.func_start(cand) != cand) continue;
             const uint64_t cspan = img.func_size(cand);
             if (cspan < 0x30 || cspan > 0x200) continue;
-            if (!img.has_indirect_call(cand)) continue;
-            const size_t cand_callers = img.callers(cand).size();
-            if (cand_callers < 2) continue;
+            // The protected call is either inlined into luaD_pcall or kept in its
+            // own tiny function; both shapes are accepted.
+            bool holds_call = img.has_indirect_call(cand);
+            if (!holds_call) {
+                for (uint64_t inner : img.callees(cand)) {
+                    if (img.func_start(inner) != inner) continue;
+                    const uint64_t ispan = img.func_size(inner);
+                    if (ispan == 0 || ispan > 0x180) continue;
+                    if (img.has_indirect_call(inner)) {
+                        holds_call = true;
+                        break;
+                    }
+                }
+            }
+            if (!holds_call) continue;
+            if (img.callers(cand).size() < 2) continue;
 
             uint64_t wrapper = 0;
             uint64_t wrapper_span = UINT64_MAX;
@@ -207,14 +222,14 @@ ScanReport scan(const sig::Image& img, bool use_symbols) {
                 }
             }
             if (wrapper == 0) continue;
-            if (cand_callers > best_callers || (cand_callers == best_callers && cspan >= best_span)) continue;
-            best_callers = cand_callers;
-            best_span = cspan;
-            best_d = cand;
-            best_p = wrapper;
+            ++pairs;
+            pair_d = cand;
+            pair_p = wrapper;
         }
-        r.offsets.d_pcall = best_d;
-        r.offsets.pcall = best_p;
+        if (pairs == 1) {
+            r.offsets.d_pcall = pair_d;
+            r.offsets.pcall = pair_p;
+        }
     }
 
     r.ok = r.offsets.callable();

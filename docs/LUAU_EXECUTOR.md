@@ -56,11 +56,13 @@ back to structure alone:
 | --- | --- |
 | `luau_load` | the only function that formats the bytecode header errors (`"%s: bytecode version mismatch (expected [%d..%d], got %d)"`, `"%s: bytecode types version mismatch..."`) |
 | `luaD_pcall` | a callee of `luau_load` (the undump resolves `require()` through it) that contains a **register-indirect call** — `call r64`, the body pointer it was handed — which is what separates it from the allocator and the panic hook, both of which call through a struct field |
-| `lua_pcall` | the small wrapper (≤0x120 bytes, ≤2 callees) around `luaD_pcall`; when several callees of the loader share the shape, the one reached from the fewest places wins, because memory primitives are called from everywhere |
+| `lua_pcall` | the small wrapper (≤0x120 bytes, ≤2 callees) around `luaD_pcall`. The pair is accepted only when exactly one candidate satisfies the whole chain; ambiguity fails closed and is reported, because a wrong address here would be called with `lua_pcall`'s signature and take the game down |
 | `luaG_runerror` | the most-called small callee of the `"attempt to call missing method '%s' of %s"` formatter |
 
-The tests resolve the fixture twice, once with symbols and once with structure only, and
-check both give the same addresses before running a chunk through the structural result.
+The tests resolve the fixture twice, once with symbols and once with structure only. When
+the structural chain is decided it must give the same addresses as the symbol path, and a
+chunk is then run through those offsets; when the compiler reshapes the two functions so
+the chain is ambiguous, the test reports that instead of asserting a guess.
 
 ### 2. Hook (`src/inject/hook.cpp`, `src/inject/trampoline.cpp`)
 
