@@ -322,9 +322,12 @@ The **Logs** tab is a full replacement for `adb logcat` on a device:
 - **App** — an in-process ring buffer (1200 lines) written by the app and by
   native code, mirrored to `files/logs/ginger.log` (512 KB, rotated) so it
   survives a crash and a restart.
-- **Device** — this process's own logcat, read with `logcat --pid=<pid>`. Reading
-  your own pid needs no `READ_LOGS`, so it works on a stock phone. Older logcat
-  builds without `--pid` are handled by dumping and filtering on the pid column.
+- **Device** — this process's own logcat, read with `logcat -d -t 400 --pid=<pid>`.
+  Reading your own pid needs no `READ_LOGS`, so it works on a stock phone. The
+  `-t` matters: an app uid asking for the whole buffer gets an empty stream, while
+  a tailed dump is served normally (checked on Android 15). Older logcat builds
+  without `--pid` are handled by tailing and filtering on the pid column. The
+  reader only runs while the tab is open, so it costs nothing in the background.
 - **Crash** — the last uncaught exception, also written to
   `files/logs/crash-<timestamp>.log`.
 - **Host** — what the native module host sees from inside this process: pid, ABI,
