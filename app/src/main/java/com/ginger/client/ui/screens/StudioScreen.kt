@@ -22,9 +22,22 @@ import com.ginger.client.ui.components.*
 import com.ginger.client.ui.shell.*
 import com.ginger.client.ui.theme.*
 
-/** Script workspace: Explorer, editor, and Output / API. Everything here talks to the live Luau engine. */
+/**
+ * The Studio tab: the document Studio first, the Luau script workspace second.
+ * Both are Studio; they are different halves of it.
+ */
 @Composable
 fun StudioScreen(state: AppState) {
+    var mode by remember { mutableIntStateOf(0) }
+    Column(Modifier.fillMaxSize()) {
+        SegTabs(listOf("Document", "Scripts"), mode, { mode = it }, Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp))
+        if (mode == 0) StudioDocument(state) else ScriptsWorkspace(state)
+    }
+}
+
+/** Script workspace: Explorer, editor, and Output / API. Everything here talks to the live Luau engine. */
+@Composable
+private fun ScriptsWorkspace(state: AppState) {
     // Three fixed panels (210 + 300 dp) do not fit a phone: the editor collapsed to zero
     // width. Narrow screens get one pane at a time.
     BoxWithConstraints(Modifier.fillMaxSize()) {

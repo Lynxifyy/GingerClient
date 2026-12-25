@@ -75,6 +75,7 @@ private fun MainContent(state: AppState, settings: Settings, modifier: Modifier 
                 Tab.Mods -> LuauScreen(state)
                 Tab.Studio -> StudioScreen(state)
                 Tab.Account -> AccountScreen(state)
+                Tab.Logs -> LogsScreen(state)
                 Tab.Settings -> SettingsScreen(state)
                 Tab.Game -> {}
             }

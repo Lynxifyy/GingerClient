@@ -137,6 +137,12 @@ The Rust tests cover:
 
 ## UI
 
+The Studio tab has two halves, **Document** (the place) and **Scripts** (the Luau
+workspace):
+
+- **Document** is the Studio: tree, 3D view, inspector, script editor and Play.
+- **Scripts** is the module workspace: your modules, Scratch, Output and the API.
+
 - **Explorer**: services and instances, expandable, class icons and colours.
 - **Inspector**: name, class, parent, typed properties, vector and colour editors,
   add child, delete.

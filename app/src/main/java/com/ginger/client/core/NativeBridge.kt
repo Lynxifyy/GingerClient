@@ -31,6 +31,7 @@ object NativeBridge {
     external fun nativeLog(handle: Long): String
     external fun nativeModules(handle: Long): String
     external fun nativeBuildInfo(): String
+    external fun nativeHostStatus(): String
     // ---- Luau executor (see LuauExec) -------------------------------------
     external fun nativeLuauScan(path: String): String
     external fun nativeLuauAttach(path: String): String

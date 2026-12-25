@@ -34,7 +34,7 @@ endif()
 # ---- Luau executor (compile + in-VM dispatch) --------------------------------
 set(GINGER_LUAU_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/luau")
 add_subdirectory("${GINGER_LUAU_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/luau")
-add_library(ginger_luau STATIC src/luau/bridge.cpp)
+add_library(ginger_luau STATIC src/luau/bridge.cpp src/host_status.cpp)
 target_link_libraries(ginger_luau PUBLIC ginger_core_pure luau)
 target_include_directories(ginger_luau PUBLIC include src)
 

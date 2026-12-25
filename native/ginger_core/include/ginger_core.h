@@ -77,4 +77,9 @@ private:
 // ABI/build introspection for the About panel.
 std::string build_info();
 
+// Facts about this process for the in-app diagnostics: pid, ABI, the mapped
+// engine copy, whether its Luau anchors resolve, and whether the bridge is
+// attached. JSON, so the Kotlin side can show it without parsing prose.
+std::string host_status_json();
+
 }  // namespace ginger

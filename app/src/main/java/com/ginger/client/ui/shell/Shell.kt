@@ -23,11 +23,12 @@ fun Tab.icon(): ImageVector = when (this) {
     Tab.Mods -> GI.Luau
     Tab.Studio -> GI.Studio
     Tab.Account -> GI.Account
+    Tab.Logs -> GI.Terminal
     Tab.Settings -> GI.Settings
     Tab.Game -> GI.Launch
 }
 
-private val MainTabs = listOf(Tab.Launch, Tab.Mods, Tab.Studio, Tab.Account)
+private val MainTabs = listOf(Tab.Launch, Tab.Mods, Tab.Studio, Tab.Account, Tab.Logs)
 
 private fun railWidth(settings: Settings): Int = when {
     settings.navLabels -> 148

@@ -314,3 +314,19 @@ and the GL preview.
 ## License
 
 No license file is included yet. Add one before distributing binaries.
+
+## Logs without a PC
+
+The **Logs** tab is a full replacement for `adb logcat` on a device:
+
+- **App** — an in-process ring buffer (1200 lines) written by the app and by
+  native code, mirrored to `files/logs/ginger.log` (512 KB, rotated) so it
+  survives a crash and a restart.
+- **Device** — this process's own logcat, read with `logcat --pid=<pid>`. Reading
+  your own pid needs no `READ_LOGS`, so it works on a stock phone. Older logcat
+  builds without `--pid` are handled by dumping and filtering on the pid column.
+- **Crash** — the last uncaught exception, also written to
+  `files/logs/crash-<timestamp>.log`.
+- **Host** — what the native module host sees from inside this process: pid, ABI,
+  whether a `libroblox.so` copy is mapped here, whether its Luau anchors resolve,
+  and whether the bridge is attached. Copy and Share send the whole report.

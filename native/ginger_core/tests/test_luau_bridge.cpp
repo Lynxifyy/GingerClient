@@ -9,6 +9,7 @@
 #include <sstream>
 #include <string>
 
+#include "ginger_core.h"
 #include "inject/maps.hpp"
 #include "inject/sigscan.hpp"
 #include "luau/bridge.hpp"
@@ -174,4 +175,14 @@ TEST(luau_bridge_runs_a_script_inside_the_host_vm) {
     bridge.detach();
     CHECK(!bridge.attached());
     dlclose(f.handle);
+}
+
+// The host status is what the in-app diagnostics show: it must describe this
+// process truthfully, including the absence of an engine copy.
+TEST(host_status_reports_this_process) {
+    const std::string json = ginger::host_status_json();
+    CHECK(json.find("\"pid\":") != std::string::npos);
+    CHECK(json.find("\"engineMapped\":false") != std::string::npos);
+    CHECK(json.find("\"bridgeAttached\":false") != std::string::npos);
+    CHECK(json.find("\"abi\":\"") != std::string::npos);
 }

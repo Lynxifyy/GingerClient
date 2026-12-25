@@ -26,6 +26,8 @@ import com.ginger.client.data.ProfileMeta
 import com.ginger.client.data.ProfileMetas
 import com.ginger.client.data.Settings
 import com.ginger.client.data.SettingsRepository
+import com.ginger.client.core.HostStatus
+import com.ginger.client.diag.Diag
 import com.ginger.client.studio.StudioState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
@@ -43,6 +45,7 @@ enum class Tab(val label: String) {
     Mods("Luau mods"),
     Studio("Studio"),
     Account("Account"),
+    Logs("Logs"),
     Settings("Settings"),
     /** Full-bleed embedded Roblox. Not in the rail; opened by a successful embedded launch. */
     Game("Game"),
@@ -68,6 +71,12 @@ class AppState(context: Context) {
     val host = com.ginger.client.host.RobloxHost(context)
     val bridge: ClientBridge = RealClientBridge(context, engine, settingsRepo, moduleStore, host)
     val appContext: Context = context.applicationContext
+
+    init {
+        // Diagnostics first: everything after this is captured, including a crash.
+        Diag.install(appContext)
+        Diag.log("Host", HostStatus.json())
+    }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val choreographer = Choreographer.getInstance()

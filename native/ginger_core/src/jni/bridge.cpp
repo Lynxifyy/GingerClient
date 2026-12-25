@@ -181,6 +181,12 @@ JNIEXPORT jstring JNICALL Java_com_ginger_client_core_NativeBridge_nativeBuildIn
     return to_jstring(env, ginger::build_info());
 }
 
+// What this process can see: our library, the engine copy if one is mapped, and
+// whether the Luau bridge is attached to it.
+JNIEXPORT jstring JNICALL Java_com_ginger_client_core_NativeBridge_nativeHostStatus(JNIEnv* env, jclass) {
+    return to_jstring(env, ginger::host_status_json());
+}
+
 // Maps a foreign library into this process without running its JNI_OnLoad.
 // Used by the in-process Roblox host to satisfy DT_NEEDED entries before
 // System.load opens the main library.
