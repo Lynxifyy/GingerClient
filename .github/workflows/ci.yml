@@ -18,6 +18,8 @@ jobs:
       - name: Rust Studio core tests
         working-directory: native/studio_core
         run: cargo test
+      - name: APK inventory tests (Play splits and Amazon universal APK)
+        run: python3 scripts/test_roblox_apk.py
       - name: Configure C++ core
         run: cmake -S native/ginger_core -B native/ginger_core/build -DGINGER_WITH_RUST=ON -DCMAKE_BUILD_TYPE=Release
       - name: Build C++ core
