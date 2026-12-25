@@ -3,6 +3,7 @@ package com.ginger.client.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
@@ -76,16 +77,22 @@ fun StudioDocument(state: AppState) {
 @Composable
 private fun StudioToolbar(state: AppState, doc: StudioState, compact: Boolean) {
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconBtn(GI.Plus, "New document", { doc.newDocument() }, size = 32.dp)
-        IconBtn(GI.Folder, "Open", { doc.loadLocal() }, size = 32.dp)
-        IconBtn(GI.Download, "Save", { doc.saveLocal() }, size = 32.dp)
-        IconBtn(GI.Refresh, "Refresh", { doc.refresh() }, size = 32.dp)
-        GButton("Undo", { doc.undo() }, height = 32.dp)
-        GButton("Redo", { doc.redo() }, height = 32.dp)
-        GButton("Part", { doc.create("Part", service(doc, "Workspace")) }, icon = GI.Cube, height = 32.dp)
-        GButton("Script", { doc.create("Script", service(doc, "ServerScriptService")) }, icon = GI.Luau, height = 32.dp)
-        Spacer(Modifier.weight(1f))
-        if (!compact) Text(doc.status, style = GType.Label, maxLines = 1)
+        // Nine actions do not fit a phone: the action strip scrolls, Play stays put.
+        Row(
+            Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconBtn(GI.Plus, "New document", { doc.newDocument() }, size = 32.dp)
+            IconBtn(GI.Folder, "Open", { doc.loadLocal() }, size = 32.dp)
+            IconBtn(GI.Download, "Save", { doc.saveLocal() }, size = 32.dp)
+            IconBtn(GI.Refresh, "Refresh", { doc.refresh() }, size = 32.dp)
+            GButton("Undo", { doc.undo() }, height = 32.dp)
+            GButton("Redo", { doc.redo() }, height = 32.dp)
+            GButton("Part", { doc.create("Part", service(doc, "Workspace")) }, icon = GI.Cube, height = 32.dp)
+            GButton("Script", { doc.create("Script", service(doc, "ServerScriptService")) }, icon = GI.Luau, height = 32.dp)
+            if (!compact) Text(doc.status, style = GType.Label, maxLines = 1)
+        }
         if (state.studioPlaying) {
             GButton("Stop", { state.stopStudio() }, icon = GI.Stop, kind = BtnKind.Primary, height = 32.dp)
         } else {
