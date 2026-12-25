@@ -21,6 +21,9 @@ import com.ginger.client.diag.Diag
 import com.ginger.client.ui.components.*
 import com.ginger.client.ui.shell.AppState
 import com.ginger.client.ui.theme.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Logs without a PC: what the app recorded itself, this process's own logcat,
@@ -29,7 +32,8 @@ import com.ginger.client.ui.theme.*
 @Composable
 fun LogsScreen(state: AppState) {
     var tab by remember { mutableIntStateOf(0) }
-    var host by remember { mutableStateOf(HostStatus.json()) }
+    var host by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
     val body = when (tab) {
         0 -> Diag.appLog
@@ -38,24 +42,33 @@ fun LogsScreen(state: AppState) {
         else -> host
     }
     val scroll = rememberScrollState()
-    LaunchedEffect(body, scroll.maxValue) { runCatching { scroll.animateScrollTo(scroll.maxValue) } }
+    LaunchedEffect(body, scroll.maxValue) { runCatching { scroll.scrollTo(scroll.maxValue) } }
+    LaunchedEffect(tab) {
+        if (tab == 1) Diag.startDeviceReader()
+        if (tab == 3) host = withContext(Dispatchers.IO) { HostStatus.json() }
+    }
     Column(Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SegTabs(listOf("App", "Device", "Crash", "Host"), tab, { tab = it }, Modifier.weight(1f))
-            IconBtn(GI.Refresh, "Refresh host", { host = HostStatus.json() }, size = 34.dp)
-            IconBtn(GI.Copy, "Copy all", { clipboard.setText(AnnotatedString(Diag.export())) }, size = 34.dp)
-            IconBtn(GI.Download, "Share all", { share(state.appContext, Diag.export()) }, size = 34.dp)
-            IconBtn(GI.Close, "Clear", { Diag.clear() }, size = 34.dp)
+        SegTabs(listOf("App", "Device", "Crash", "Host"), tab, { tab = it }, Modifier.fillMaxWidth())
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                when (tab) {
+                    0 -> "in-process ring, written by the app and by native code"
+                    1 -> Diag.deviceNote
+                    2 -> if (Diag.crashLog.isBlank()) "no uncaught exception this session" else "last uncaught exception"
+                    else -> "native host, this process"
+                },
+                style = GType.Label,
+                modifier = Modifier.weight(1f),
+                maxLines = 2,
+            )
+            IconBtn(GI.Refresh, "Refresh", {
+                scope.launch { host = withContext(Dispatchers.IO) { HostStatus.json() } }
+                Diag.refreshDevice()
+            }, size = 32.dp)
+            IconBtn(GI.Copy, "Copy all", { clipboard.setText(AnnotatedString(Diag.export())) }, size = 32.dp)
+            IconBtn(GI.Download, "Share all", { share(state.appContext, Diag.export()) }, size = 32.dp)
+            IconBtn(GI.Close, "Clear", { Diag.clear() }, size = 32.dp)
         }
-        Text(
-            when (tab) {
-                0 -> "in-process ring, written by the app and by native code"
-                1 -> Diag.deviceNote
-                2 -> if (Diag.crashLog.isBlank()) "no uncaught exception this session" else "last uncaught exception"
-                else -> "native host, this process"
-            },
-            style = GType.Label,
-        )
         Panel(Modifier.weight(1f).fillMaxWidth()) {
             Box(
                 Modifier.fillMaxSize().verticalScroll(scroll).padding(10.dp),

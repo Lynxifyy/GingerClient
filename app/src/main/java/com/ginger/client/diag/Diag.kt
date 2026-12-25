@@ -30,6 +30,8 @@ object Diag {
 
     private val stamp = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
     private val ring = ArrayDeque<String>()
+    private var readerStarted = false
+    private var bump = 0L
     private var file: File? = null
     private var installed = false
 
@@ -65,7 +67,6 @@ object Diag {
             previous?.uncaughtException(thread, error)
         }
         record("Diag", "installed, pid=${Process.myPid()}")
-        startDeviceReader()
     }
 
     fun log(tag: String, message: String) {
@@ -112,7 +113,14 @@ object Diag {
         }
     }
 
-    private fun startDeviceReader() {
+    /**
+     * Starts the logcat reader. Called when the Logs screen first shows the
+     * device stream: dumping the buffer costs a process spawn, so it should not
+     * run in the background for an app that is not being inspected.
+     */
+    fun startDeviceReader() {
+        if (readerStarted) return
+        readerStarted = true
         val pid = Process.myPid()
         Thread {
             var tail: String? = null
@@ -149,12 +157,24 @@ object Diag {
                     tail = lines.lastOrNull() ?: tail
                     deviceNote = if (pidFlag) "logcat --pid=$pid" else "logcat, pid $pid"
                 }
-                Thread.sleep(1200)
+                // Poll gently; a refresh request cuts the wait short.
+                val startBump = bump
+                var waited = 0
+                while (waited < 3000 && bump == startBump) {
+                    Thread.sleep(100)
+                    waited += 100
+                }
             }
         }.apply {
             isDaemon = true
             name = "ginger-logcat"
         }.start()
+    }
+
+    /** Ask the reader for a fresh dump now, e.g. after the user taps refresh. */
+    fun refreshDevice() {
+        startDeviceReader()
+        bump = System.currentTimeMillis()
     }
 
     /** threadtime format: `MM-DD HH:MM:SS.mmm  PID  TID L TAG: message`. */

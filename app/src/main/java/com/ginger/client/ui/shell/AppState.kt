@@ -26,7 +26,6 @@ import com.ginger.client.data.ProfileMeta
 import com.ginger.client.data.ProfileMetas
 import com.ginger.client.data.Settings
 import com.ginger.client.data.SettingsRepository
-import com.ginger.client.core.HostStatus
 import com.ginger.client.diag.Diag
 import com.ginger.client.studio.StudioState
 import kotlinx.coroutines.CoroutineScope
@@ -74,8 +73,9 @@ class AppState(context: Context) {
 
     init {
         // Diagnostics first: everything after this is captured, including a crash.
+        // The host status is built on demand instead: scanning the mapped image
+        // does not belong on the startup path.
         Diag.install(appContext)
-        Diag.log("Host", HostStatus.json())
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
