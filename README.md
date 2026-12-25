@@ -220,6 +220,23 @@ The GLES post stack is tiered:
 `gfx::budget_for_tier()` is the single source of truth, and every pass can be
 disabled independently.
 
+## Supported Roblox builds
+
+Ginger drives either distribution of the Roblox app. Both use the `com.roblox.client`
+package name, so the app classifies the install from its installer and APK layout:
+
+| Build | Layout | Native tree | Detected as |
+| --- | --- | --- | --- |
+| Google Play | base + `config.<abi>` splits | ABI split (and `nativeLibraryDir`) | `Google Play` |
+| Amazon Appstore (Fire tablet) | one universal APK | `lib/<abi>/` inside the APK, usually armeabi-v7a | `Amazon Appstore` |
+| Sideloaded / other store | either | whichever is present | `Universal APK` / `Other store` |
+
+The ABI is chosen from the device's own order and what the install actually ships, so a
+64-bit phone running the 32-bit Fire build loads armeabi-v7a rather than failing on a
+missing arm64 tree. The host probe and Settings > Account show the detected
+distribution. `scripts/roblox_apk.py` reports the same layout for an APK, split folder,
+`.xapk` or `.apks` bundle; its tests build both layouts and check they analyse identically.
+
 ## Running Roblox inside Ginger
 
 Settings > Advanced > Launch mode. With Shizuku running, Roblox opens on a virtual display

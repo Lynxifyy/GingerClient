@@ -41,6 +41,9 @@ interface ClientBridge {
     /** Null when the in-process host can run the installed Roblox, otherwise why not. */
     fun embeddedBlocker(): String? = null
     fun robloxVersion(): String?
+
+    /** Distribution + layout of the installed Roblox build (Play, Amazon Appstore, ...). */
+    fun robloxDistribution(): String? = null
 }
 
 class RealClientBridge(
@@ -61,6 +64,11 @@ class RealClientBridge(
 
     override fun robloxVersion(): String? =
         runCatching { context.packageManager.getPackageInfo(ROBLOX_PACKAGE, 0).versionName }.getOrNull()
+
+    override fun robloxDistribution(): String? =
+        com.ginger.client.host.inproc.RobloxPackage.find(context)?.let {
+            com.ginger.client.host.inproc.RobloxFlavors.describe(it.flavor, it.installer, it.abi, it.splits.size)
+        }
 
     override fun prepare(onProgress: (String, Float) -> Unit): Boolean {
         onProgress("Booting native engine", 0.10f)

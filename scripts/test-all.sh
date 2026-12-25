@@ -10,6 +10,9 @@ echo "==> Rust preloader"
 echo "==> Rust Studio core"
 (cd "$ROOT/native/studio_core" && cargo test)
 
+echo "==> APK inventory (both Roblox distributions)"
+python3 "$ROOT/scripts/test_roblox_apk.py"
+
 echo "==> C++ core"
 cmake -S "$ROOT/native/ginger_core" -B "$ROOT/native/ginger_core/build" -DGINGER_WITH_RUST=ON
 cmake --build "$ROOT/native/ginger_core/build" -j"$(nproc)"

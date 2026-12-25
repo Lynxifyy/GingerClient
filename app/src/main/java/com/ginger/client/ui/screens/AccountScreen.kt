@@ -304,6 +304,7 @@ private fun RobloxAppInfo(state: AppState) {
     Column {
         SettingRow("Roblox app") { Tag(if (v != null) "Installed" else "Not found", v != null) }
         InfoRow("Version", v ?: "n/a")
+        InfoRow("Distribution", state.bridge.robloxDistribution() ?: "n/a")
         InfoRow("Package", "com.roblox.client", last = true)
     }
     Text("Sign-in happens inside the Roblox app. This link is public metadata only.", style = GType.Label.copy(color = GColor.Low))

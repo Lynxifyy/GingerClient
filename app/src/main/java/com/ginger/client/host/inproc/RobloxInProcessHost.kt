@@ -16,6 +16,8 @@ object RobloxInProcessHost {
         return buildString {
             appendLine("In-process host probe")
             appendLine("Package: ${pkg.label}")
+            appendLine("Distribution: ${pkg.flavor.label} — ${pkg.flavor.note}")
+            appendLine("APK layout: ${if (pkg.universal) "universal (libs inside the APK)" else "${pkg.splits.size} split APKs"}")
             appendLine("Launcher: ${pkg.launcherActivity ?: "unknown"}")
             appendLine("Game activity: ${pkg.gameActivity ?: "unknown"} (lib_name=${pkg.gameLib ?: "none"})")
             appendLine("APKs: ${pkg.apks.size} (${pkg.apks.joinToString { it.name }})")
@@ -43,6 +45,8 @@ object RobloxInProcessHost {
             return buildString {
                 appendLine("In-process host stopped at gate C3.")
                 appendLine("Package: ${pkg.label}")
+            appendLine("Distribution: ${pkg.flavor.label} — ${pkg.flavor.note}")
+            appendLine("APK layout: ${if (pkg.universal) "universal (libs inside the APK)" else "${pkg.splits.size} split APKs"}")
                 appendLine("Mapped: ${load.mapped.joinToString().ifBlank { "none" }}")
                 prepared.errors.take(5).forEach { appendLine("! $it") }
             }.trim()

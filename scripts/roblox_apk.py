@@ -258,19 +258,54 @@ def native_code_from_manifest(apk: Path) -> str:
         return ""
 
 
+# Play ships a base APK plus `config.<abi>`/`config.<density>` splits; the Amazon
+# Appstore (Fire tablet) build ships one universal APK with `lib/<abi>/` inside it.
+PLAY_INSTALLER = "com.android.vending"
+AMAZON_INSTALLERS = {"com.amazon.venezia", "com.amazon.aws.device", "com.amazon.appstore"}
+
+
+def apk_layout(apks: list[Path]) -> str:
+    """`split` when config APKs carry the native tree, `universal` when the base APK does."""
+    if any(p.name.startswith(("config.", "split_config.")) for p in apks):
+        return "split"
+    return "universal"
+
+
+def apk_flavor(layout: str, package: str | None) -> str:
+    """Distribution hint. Installer data is not in the APK, so layout is the signal."""
+    if layout == "split":
+        return "play"
+    if package in (None, "com.roblox.client"):
+        return "universal (Amazon Appstore / Fire tablet or sideloaded)"
+    return "universal"
+
+
 def collect_apks(root: Path) -> list[Path]:
     if root.is_file() and root.suffix.lower() in (".apk",):
         return [root]
     return sorted(root.rglob("*.apk"))
 
 
+def _is_apk(path: Path) -> bool:
+    """An APK has AndroidManifest.xml at the archive root; a bundle wraps APKs."""
+    with zipfile.ZipFile(path) as z:
+        return "AndroidManifest.xml" in z.namelist()
+
+
 def analyze(root: Path) -> dict:
     tmp = None
     if root.is_file() and root.suffix.lower() in (".xapk", ".apks", ".zip"):
-        tmp = Path(tempfile.mkdtemp(prefix="ginger-apk-"))
-        with zipfile.ZipFile(root) as z:
-            z.extractall(tmp)
-        apks = collect_apks(tmp)
+        if _is_apk(root):
+            # A single APK that happens to be named .zip (common when downloading one).
+            tmp = Path(tempfile.mkdtemp(prefix="ginger-apk-"))
+            single = tmp / (root.stem + ".apk")
+            shutil.copyfile(root, single)
+            apks = [single]
+        else:
+            tmp = Path(tempfile.mkdtemp(prefix="ginger-apk-"))
+            with zipfile.ZipFile(root) as z:
+                z.extractall(tmp)
+            apks = collect_apks(tmp)
         bundle = root.name
     else:
         apks = collect_apks(root if root.is_dir() else root.parent)
@@ -316,8 +351,12 @@ def analyze(root: Path) -> dict:
 
     present = {l.name for l in libs}
     missing = sorted(n for n in loaded_by_dex if n not in present)
+    layout = apk_layout(apks)
     return {
         "bundle": bundle,
+        "layout": layout,
+        "flavor": apk_flavor(layout, meta.get("name")),
+        "abis": sorted({l.abi for l in libs}),
         "package": meta.get("name"),
         "version_name": meta.get("versionName"),
         "version_code": meta.get("versionCode"),
@@ -337,6 +376,7 @@ def render_markdown(r: dict) -> str:
         "",
         f"- Bundle: `{r['bundle']}`",
         f"- Package: `{r['package']}` {r['version_name']} (versionCode {r['version_code']})",
+        f"- Layout: **{r['layout']}** ({r['flavor']}) · ABIs: {', '.join(r['abis']) or 'none'}",
         f"- minSdk {r['min_sdk']} / targetSdk {r['target_sdk']}",
         f"- Launcher: `{r['launchable_activity']}`",
         "",

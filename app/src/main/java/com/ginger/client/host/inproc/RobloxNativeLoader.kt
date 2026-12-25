@@ -84,7 +84,7 @@ object RobloxNativeLoader {
         if (direct != null) onProgress("Using installed ${pkg.abi} libraries")
         val libs = dir?.listFiles { f -> f.isFile && f.name.endsWith(".so") }?.sortedBy { it.name }.orEmpty()
         if (libs.none { it.name == "libroblox.so" }) {
-            errors += "libroblox.so is not in ${pkg.abi} split"
+            errors += "libroblox.so is not in the ${pkg.abi} tree (native dir or APK)"
         }
         onProgress("Creating Roblox class loader")
         val combined = runCatching { RobloxClassLoader.create(context, pkg, dir) }.getOrElse {
@@ -106,7 +106,7 @@ object RobloxNativeLoader {
         }
         val main = prepared.main
         if (main == null) {
-            errors += "libroblox.so is not in ${prepared.abi} split"
+            errors += "libroblox.so is not in the ${prepared.abi} tree (native dir or APK)"
             return NativeLoadReport(prepared.abi, prepared.libDir, prepared.libs.map { it.name }, emptyList(), false, errors)
         }
         val mapped = mutableListOf<String>()
