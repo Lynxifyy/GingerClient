@@ -1,19 +1,67 @@
 use crate::model::{Document, PropValue};
-use mlua::{AnyUserData, Lua, MetaMethod, UserData, UserDataMethods, Value, Variadic};
+use crate::runtime::{to_wire, Bus, Side};
+use mlua::{AnyUserData, Function, Lua, MetaMethod, UserData, UserDataMethods, Value, Variadic};
 use std::cell::RefCell;
 use std::rc::Rc;
 
 #[derive(Clone)]
-struct InstanceRef {
-    id: u64,
-    doc: Rc<RefCell<Document>>,
+pub(crate) struct InstanceRef {
+    pub id: u64,
+    pub doc: Rc<RefCell<Document>>,
+    pub side: Side,
+    pub bus: Option<Rc<Bus>>,
 }
 
-fn make(lua: &Lua, id: u64, doc: &Rc<RefCell<Document>>) -> mlua::Result<AnyUserData> {
+pub(crate) fn make_with(
+    lua: &Lua,
+    id: u64,
+    doc: &Rc<RefCell<Document>>,
+    side: Side,
+    bus: Option<Rc<Bus>>,
+) -> mlua::Result<AnyUserData> {
     lua.create_userdata(InstanceRef {
         id,
         doc: doc.clone(),
+        side,
+        bus,
     })
+}
+
+/// A Roblox-style signal: `Connect` returns a connection whose `Disconnect`
+/// clears the slot, so a handler can be removed while others keep firing.
+pub(crate) struct SignalRef {
+    pub handlers: Rc<RefCell<Vec<Option<Function>>>>,
+}
+
+pub(crate) struct ConnectionRef {
+    pub handlers: Rc<RefCell<Vec<Option<Function>>>>,
+    pub index: usize,
+}
+
+impl UserData for SignalRef {
+    fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
+        methods.add_method("Connect", |lua, this, f: Function| {
+            let mut handlers = this.handlers.borrow_mut();
+            let index = handlers.len();
+            handlers.push(Some(f));
+            drop(handlers);
+            lua.create_userdata(ConnectionRef {
+                handlers: this.handlers.clone(),
+                index,
+            })
+        });
+    }
+}
+
+impl UserData for ConnectionRef {
+    fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
+        methods.add_method("Disconnect", |_, this, _: ()| {
+            if let Some(slot) = this.handlers.borrow_mut().get_mut(this.index) {
+                *slot = None;
+            }
+            Ok(())
+        });
+    }
 }
 
 fn vector_table(lua: &Lua, v: &[f64; 3]) -> mlua::Result<Value> {
@@ -75,7 +123,7 @@ fn from_lua(value: &Value) -> Option<PropValue> {
     }
 }
 
-fn display(value: &Value) -> String {
+pub(crate) fn display(value: &Value) -> String {
     match value {
         Value::Nil => "nil".into(),
         Value::Boolean(v) => v.to_string(),
@@ -131,7 +179,13 @@ impl UserData for InstanceRef {
                     .unwrap_or(false)
             });
             match found {
-                Some(id) => Ok(Value::UserData(make(lua, id, &this.doc)?)),
+                Some(id) => Ok(Value::UserData(make_with(
+                    lua,
+                    id,
+                    &this.doc,
+                    this.side,
+                    this.bus.clone(),
+                )?)),
                 None => Ok(Value::Nil),
             }
         });
@@ -144,7 +198,13 @@ impl UserData for InstanceRef {
                     .unwrap_or(false)
             });
             match found {
-                Some(id) => Ok(Value::UserData(make(lua, id, &this.doc)?)),
+                Some(id) => Ok(Value::UserData(make_with(
+                    lua,
+                    id,
+                    &this.doc,
+                    this.side,
+                    this.bus.clone(),
+                )?)),
                 None => Ok(Value::Nil),
             }
         });
@@ -152,7 +212,13 @@ impl UserData for InstanceRef {
             let ids = this.doc.borrow().children(this.id);
             let mut out = Vec::with_capacity(ids.len());
             for id in ids {
-                out.push(Value::UserData(make(lua, id, &this.doc)?));
+                out.push(Value::UserData(make_with(
+                    lua,
+                    id,
+                    &this.doc,
+                    this.side,
+                    this.bus.clone(),
+                )?));
             }
             Ok(out)
         });
@@ -160,24 +226,79 @@ impl UserData for InstanceRef {
             fn walk(
                 lua: &Lua,
                 doc: &Rc<RefCell<Document>>,
+                side: Side,
+                bus: Option<Rc<Bus>>,
                 id: u64,
                 out: &mut Vec<Value>,
             ) -> mlua::Result<()> {
                 let kids = doc.borrow().children(id);
                 for kid in kids {
-                    out.push(Value::UserData(make(lua, kid, doc)?));
-                    walk(lua, doc, kid, out)?;
+                    out.push(Value::UserData(make_with(
+                        lua,
+                        kid,
+                        doc,
+                        side,
+                        bus.clone(),
+                    )?));
+                    walk(lua, doc, side, bus.clone(), kid, out)?;
                 }
                 Ok(())
             }
             let mut out = Vec::new();
-            walk(lua, &this.doc, this.id, &mut out)?;
+            walk(
+                lua,
+                &this.doc,
+                this.side,
+                this.bus.clone(),
+                this.id,
+                &mut out,
+            )?;
             Ok(out)
         });
         methods.add_method("Destroy", |_, this, _: ()| {
-            this.doc.borrow_mut().delete(this.id);
+            let mut doc = this.doc.borrow_mut();
+            if this.side == Side::Editor {
+                doc.delete(this.id);
+            } else {
+                doc.delete_direct(this.id);
+            }
             Ok(())
         });
+        // RemoteEvent: a LocalScript calls FireServer, the server handles it and
+        // answers with FireAllClients / FireClient.
+        methods.add_method("FireServer", |_, this, args: Variadic<Value>| {
+            if this.side == Side::Client {
+                if let Some(bus) = &this.bus {
+                    bus.client_to_server
+                        .borrow_mut()
+                        .push((this.id, args.iter().map(to_wire).collect()));
+                }
+            }
+            Ok(())
+        });
+        methods.add_method("FireAllClients", |_, this, args: Variadic<Value>| {
+            if this.side == Side::Server {
+                if let Some(bus) = &this.bus {
+                    bus.server_to_client
+                        .borrow_mut()
+                        .push((this.id, args.iter().map(to_wire).collect()));
+                }
+            }
+            Ok(())
+        });
+        methods.add_method(
+            "FireClient",
+            |_, this, (_player, args): (Value, Variadic<Value>)| {
+                if this.side == Side::Server {
+                    if let Some(bus) = &this.bus {
+                        bus.server_to_client
+                            .borrow_mut()
+                            .push((this.id, args.iter().map(to_wire).collect()));
+                    }
+                }
+                Ok(())
+            },
+        );
         methods.add_method("Clone", |lua, this, _: ()| {
             let parent = this
                 .doc
@@ -187,7 +308,13 @@ impl UserData for InstanceRef {
                 .and_then(|i| i.parent);
             let id = this.doc.borrow_mut().clone_subtree(this.id, parent);
             match id {
-                Some(id) => Ok(Value::UserData(make(lua, id, &this.doc)?)),
+                Some(id) => Ok(Value::UserData(make_with(
+                    lua,
+                    id,
+                    &this.doc,
+                    this.side,
+                    this.bus.clone(),
+                )?)),
                 None => Ok(Value::Nil),
             }
         });
@@ -232,10 +359,33 @@ impl UserData for InstanceRef {
                 "Name" => Ok(Value::String(lua.create_string(&inst.name)?)),
                 "ClassName" => Ok(Value::String(lua.create_string(&inst.class)?)),
                 "Parent" => match inst.parent {
-                    Some(id) => Ok(Value::UserData(make(lua, id, &this.doc)?)),
+                    Some(id) => Ok(Value::UserData(make_with(
+                        lua,
+                        id,
+                        &this.doc,
+                        this.side,
+                        this.bus.clone(),
+                    )?)),
                     None => Ok(Value::Nil),
                 },
                 "Source" => Ok(Value::String(lua.create_string(&inst.source)?)),
+                "OnServerEvent" | "OnClientEvent" => {
+                    let Some(bus) = &this.bus else {
+                        return Ok(Value::Nil);
+                    };
+                    let server = key == "OnServerEvent";
+                    if server != (this.side == Side::Server) {
+                        return Ok(Value::Nil);
+                    }
+                    let slot = if server {
+                        bus.server_handler(this.id)
+                    } else {
+                        bus.client_handler(this.id)
+                    };
+                    Ok(Value::UserData(
+                        lua.create_userdata(SignalRef { handlers: slot })?,
+                    ))
+                }
                 _ => {
                     if let Some(value) = inst.props.get(&key) {
                         return prop_value(lua, value);
@@ -247,7 +397,13 @@ impl UserData for InstanceRef {
                             .unwrap_or(false)
                     });
                     match child {
-                        Some(id) => Ok(Value::UserData(make(lua, id, &this.doc)?)),
+                        Some(id) => Ok(Value::UserData(make_with(
+                            lua,
+                            id,
+                            &this.doc,
+                            this.side,
+                            this.bus.clone(),
+                        )?)),
                         None => Ok(Value::Nil),
                     }
                 }
@@ -263,13 +419,19 @@ impl UserData for InstanceRef {
                             Value::Nil => None,
                             _ => return Ok(()),
                         };
-                        this.doc
-                            .borrow_mut()
-                            .set(this.id, "Parent", &serde_json::json!(parent));
+                        write_prop(
+                            &mut this.doc.borrow_mut(),
+                            this.side,
+                            this.id,
+                            "Parent",
+                            &serde_json::json!(parent),
+                        );
                     }
                     "Name" | "Source" => {
                         if let Some(text) = value.as_str() {
-                            this.doc.borrow_mut().set(
+                            write_prop(
+                                &mut this.doc.borrow_mut(),
+                                this.side,
                                 this.id,
                                 &key,
                                 &serde_json::json!(text.to_string()),
@@ -278,7 +440,13 @@ impl UserData for InstanceRef {
                     }
                     _ => {
                         if let Some(prop) = from_lua(&value) {
-                            this.doc.borrow_mut().set(this.id, &key, &prop.to_json());
+                            write_prop(
+                                &mut this.doc.borrow_mut(),
+                                this.side,
+                                this.id,
+                                &key,
+                                &prop.to_json(),
+                            );
                         }
                     }
                 }
@@ -288,11 +456,26 @@ impl UserData for InstanceRef {
     }
 }
 
-fn setup(
+fn write_prop(
+    doc: &mut Document,
+    side: Side,
+    id: u64,
+    key: &str,
+    value: &serde_json::Value,
+) -> bool {
+    if side == Side::Editor {
+        doc.set(id, key, value)
+    } else {
+        doc.apply_direct(id, key, value)
+    }
+}
+
+pub(crate) fn install_base(
     lua: &Lua,
     doc: &Rc<RefCell<Document>>,
     log: &Rc<RefCell<Vec<String>>>,
-    source: &str,
+    side: Side,
+    bus: Option<Rc<Bus>>,
 ) -> mlua::Result<()> {
     let g = lua.globals();
     let log_print = log.clone();
@@ -375,11 +558,18 @@ fn setup(
 
     let instance = lua.create_table()?;
     let new_doc = doc.clone();
+    let new_bus = bus.clone();
     instance.set(
         "new",
         lua.create_function(move |lua, class: String| {
             let id = new_doc.borrow_mut().create(&class, None);
-            Ok(Value::UserData(make(lua, id, &new_doc)?))
+            Ok(Value::UserData(make_with(
+                lua,
+                id,
+                &new_doc,
+                side,
+                new_bus.clone(),
+            )?))
         })?,
     )?;
     g.set("Instance", instance)?;
@@ -388,6 +578,7 @@ fn setup(
     game.set("Name", "Game")?;
     game.set("ClassName", "DataModel")?;
     let service_doc = doc.clone();
+    let service_bus = bus.clone();
     game.set(
         "GetService",
         lua.create_function(move |lua, (_this, name): (Value, String)| {
@@ -399,7 +590,13 @@ fn setup(
                     .map(|i| i.id)
             });
             match id {
-                Some(id) => Ok(Value::UserData(make(lua, id, &service_doc)?)),
+                Some(id) => Ok(Value::UserData(make_with(
+                    lua,
+                    id,
+                    &service_doc,
+                    side,
+                    service_bus.clone(),
+                )?)),
                 None => Ok(Value::Nil),
             }
         })?,
@@ -416,14 +613,30 @@ fn setup(
     ] {
         let id = { doc.borrow().service(name) };
         if let Some(id) = id {
-            game.set(name, Value::UserData(make(lua, id, doc)?))?;
+            game.set(
+                name,
+                Value::UserData(make_with(lua, id, doc, side, bus.clone())?),
+            )?;
         }
     }
     g.set("game", game)?;
     if let Some(workspace) = doc.borrow().service("Workspace") {
-        g.set("workspace", Value::UserData(make(lua, workspace, doc)?))?;
+        g.set(
+            "workspace",
+            Value::UserData(make_with(lua, workspace, doc, side, bus.clone())?),
+        )?;
     }
+    Ok(())
+}
 
+fn setup(
+    lua: &Lua,
+    doc: &Rc<RefCell<Document>>,
+    log: &Rc<RefCell<Vec<String>>>,
+    source: &str,
+) -> mlua::Result<()> {
+    install_base(lua, doc, log, Side::Editor, None)?;
+    let g = lua.globals();
     let sss = { doc.borrow().service("ServerScriptService") };
     let existing = {
         let doc_ref = doc.borrow();
@@ -440,7 +653,10 @@ fn setup(
             inst.name = "Command".into();
             inst.source = source.to_string();
         }
-        g.set("script", Value::UserData(make(lua, id, doc)?))?;
+        g.set(
+            "script",
+            Value::UserData(make_with(lua, id, doc, Side::Editor, None)?),
+        )?;
     }
     Ok(())
 }

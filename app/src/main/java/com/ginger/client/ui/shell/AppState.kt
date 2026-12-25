@@ -26,6 +26,7 @@ import com.ginger.client.data.ProfileMeta
 import com.ginger.client.data.ProfileMetas
 import com.ginger.client.data.Settings
 import com.ginger.client.data.SettingsRepository
+import com.ginger.client.studio.StudioState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
@@ -61,6 +62,8 @@ class AppState(context: Context) {
     val accountStore = RobloxAccountStore(context)
     val cookieStore = RobloxCookieStore(context)
     val engine = Engine()
+    /** Document runtime behind play mode: server Scripts plus a replicated client. */
+    val studioDoc = StudioState(context)
     var gameVmStatus by mutableStateOf("not attached")
     val host = com.ginger.client.host.RobloxHost(context)
     val bridge: ClientBridge = RealClientBridge(context, engine, settingsRepo, moduleStore, host)
@@ -337,6 +340,44 @@ class AppState(context: Context) {
 
     fun runSnippet(source: String) {
         engine.runScript("studio", source)
+    }
+
+    // Play mode output, kept apart from the engine log so [server] and [client]
+    // lines stay readable next to the client VM's output.
+    var studioPlayLog by mutableStateOf("")
+        private set
+    var studioPlaying by mutableStateOf(false)
+        private set
+    private var playJob: Job? = null
+
+    private fun appendPlayLog(lines: List<String>) {
+        if (lines.isEmpty()) return
+        val merged = (studioPlayLog.lines() + lines).filter { it.isNotEmpty() }
+        studioPlayLog = merged.takeLast(200).joinToString("\n")
+    }
+
+    /** Run a snippet as a server Script in its own world. */
+    fun runOnServer(source: String) {
+        scope.launch { appendPlayLog(studioDoc.runOnServer(source)) }
+    }
+
+    /** Start play: server Scripts run, the client gets a replica and its LocalScripts. */
+    fun playStudio() {
+        if (playJob?.isActive == true) return
+        studioPlaying = true
+        playJob = scope.launch {
+            appendPlayLog(studioDoc.play())
+            while (studioPlaying) {
+                appendPlayLog(studioDoc.tick(16L, false))
+                delay(16)
+            }
+            appendPlayLog(studioDoc.stopPlay())
+            studioPlaying = false
+        }
+    }
+
+    fun stopStudio() {
+        studioPlaying = false
     }
 
     /** Queue a chunk for the game's own Luau VM (see core/LuauExec). */

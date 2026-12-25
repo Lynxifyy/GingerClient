@@ -64,7 +64,22 @@ private fun ColumnScope.Scratch(state: AppState) {
     LuauEditor(state.studioDraft, { state.studioDraft = it }, Modifier.weight(1f).fillMaxWidth())
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         GButton("Run", { state.runSnippet(state.studioDraft) }, icon = GI.Play, kind = BtnKind.Primary)
-        GButton("Reload modules", { state.engine.reload() }, icon = GI.Refresh)
+        GButton("Run on server", { state.runOnServer(state.studioDraft) }, icon = GI.Cube)
+        if (state.studioPlaying) GButton("Stop", { state.stopStudio() }, icon = GI.Stop)
+        else GButton("Play", { state.playStudio() }, icon = GI.Play)
+    }
+    if (state.studioPlayLog.isNotBlank()) {
+        // Server and client lines from the document runtime, separate from the
+        // client VM's output above.
+        val scroll = rememberScrollState()
+        LaunchedEffect(state.studioPlayLog, scroll.maxValue) { runCatching { scroll.animateScrollTo(scroll.maxValue) } }
+        Box(
+            Modifier.weight(0.45f).fillMaxWidth().clip(RoundedCornerShape(GRadius.Field))
+                .background(GColor.Field).border(1.dp, GColor.Border, RoundedCornerShape(GRadius.Field))
+                .verticalScroll(scroll).padding(8.dp),
+        ) {
+            Text(state.studioPlayLog, style = GType.Mono.copy(color = GColor.Mid, fontSize = 11.sp))
+        }
     }
 }
 

@@ -1,5 +1,6 @@
 mod luau;
 mod model;
+mod runtime;
 
 use jni::objects::{JClass, JString};
 use jni::sys::{jboolean, jlong, jstring, JNI_FALSE, JNI_TRUE};
@@ -10,6 +11,7 @@ use std::sync::Mutex;
 
 pub struct StudioSession {
     doc: Mutex<Document>,
+    play: Mutex<Option<runtime::Play>>,
 }
 
 fn js(env: &mut JNIEnv, s: String) -> jstring {
@@ -41,6 +43,7 @@ pub extern "system" fn Java_com_ginger_client_studio_StudioNative_nativeNew(
 ) -> jlong {
     Box::into_raw(Box::new(StudioSession {
         doc: Mutex::new(Document::new()),
+        play: Mutex::new(None),
     })) as jlong
 }
 
@@ -176,6 +179,151 @@ pub extern "system" fn Java_com_ginger_client_studio_StudioNative_nativeRun(
         luau::run(&mut doc, &source)
     };
     js(&mut env, out)
+}
+
+fn strings(values: Vec<String>) -> Value {
+    Value::Array(values.into_iter().map(Value::String).collect())
+}
+
+/// Start play mode: server scripts run against the authoritative document, the
+/// client runs against a replicated copy.
+#[no_mangle]
+pub extern "system" fn Java_com_ginger_client_studio_StudioNative_nativePlayStart(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) -> jstring {
+    let Some(s) = (unsafe { session(handle) }) else {
+        return js(
+            &mut env,
+            r#"{"ok":false,"error":"studio unavailable"}"#.into(),
+        );
+    };
+    let mut slot = s.play.lock().unwrap_or_else(|e| e.into_inner());
+    if slot.is_some() {
+        return js(&mut env, r#"{"ok":true,"playing":true}"#.into());
+    }
+    let doc = {
+        let doc = lock(s);
+        doc.clone()
+    };
+    match runtime::Play::start(doc) {
+        Ok(play) => {
+            let response = serde_json::json!({
+                "ok": true,
+                "playing": true,
+                "serverScripts": strings(play.server_scripts.clone()),
+                "clientScripts": strings(play.client_scripts.clone()),
+                "logs": strings(play.drain_logs()),
+                "tree": play.client_tree(),
+            });
+            *slot = Some(play);
+            js(&mut env, response.to_string())
+        }
+        Err(e) => js(
+            &mut env,
+            serde_json::json!({"ok": false, "error": e.to_string()}).to_string(),
+        ),
+    }
+}
+
+/// Advance both sides by `dt_millis` and return what they logged.
+#[no_mangle]
+pub extern "system" fn Java_com_ginger_client_studio_StudioNative_nativePlayStep(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    dt_millis: jlong,
+    with_tree: jboolean,
+) -> jstring {
+    let Some(s) = (unsafe { session(handle) }) else {
+        return js(&mut env, r#"{"playing":false}"#.into());
+    };
+    let mut slot = s.play.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(play) = slot.as_mut() else {
+        return js(&mut env, r#"{"playing":false}"#.into());
+    };
+    let dt = (dt_millis.max(0) as f64 / 1000.0).min(0.25);
+    let report = play.step(dt);
+    let mut response = serde_json::json!({
+        "playing": true,
+        "logs": strings(report.logs),
+    });
+    if with_tree != JNI_FALSE {
+        response["tree"] = Value::String(report.tree);
+    }
+    js(&mut env, response.to_string())
+}
+
+/// Stop play mode and keep the server's world, the way leaving play in Studio
+/// does not throw away what a Script built.
+#[no_mangle]
+pub extern "system" fn Java_com_ginger_client_studio_StudioNative_nativePlayStop(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) -> jstring {
+    let Some(s) = (unsafe { session(handle) }) else {
+        return js(&mut env, r#"{"playing":false}"#.into());
+    };
+    let mut slot = s.play.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(play) = slot.take() else {
+        return js(&mut env, r#"{"playing":false}"#.into());
+    };
+    let logs = play.drain_logs();
+    let server = play.server_document();
+    let tree = play.server_tree();
+    {
+        let mut doc = lock(s);
+        *doc = server;
+    }
+    js(
+        &mut env,
+        serde_json::json!({"playing": false, "logs": strings(logs), "tree": tree}).to_string(),
+    )
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_ginger_client_studio_StudioNative_nativePlayState(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) -> jstring {
+    let Some(s) = (unsafe { session(handle) }) else {
+        return js(&mut env, r#"{"playing":false}"#.into());
+    };
+    let playing = s.play.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+    js(
+        &mut env,
+        serde_json::json!({"playing": playing}).to_string(),
+    )
+}
+
+/// Run a snippet as a server `Script` in a fresh world and return what it logged.
+#[no_mangle]
+pub extern "system" fn Java_com_ginger_client_studio_StudioNative_nativeServerRun(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    source: JString,
+) -> jstring {
+    if (unsafe { session(handle) }).is_none() {
+        return js(
+            &mut env,
+            r#"{"ok":false,"error":"studio unavailable"}"#.into(),
+        );
+    }
+    let source = get(&mut env, &source);
+    match runtime::run_snippet_on_server(&source) {
+        Ok((logs, tree)) => js(
+            &mut env,
+            serde_json::json!({"ok": true, "logs": strings(logs), "tree": tree}).to_string(),
+        ),
+        Err(e) => js(
+            &mut env,
+            serde_json::json!({"ok": false, "error": e.to_string()}).to_string(),
+        ),
+    }
 }
 
 #[no_mangle]

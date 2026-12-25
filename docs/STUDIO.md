@@ -56,11 +56,56 @@ Supported:
 - `game:GetService(name)`, `workspace`, `script`
 - `Vector3.new`, `Color3.new`, `Color3.fromRGB`
 - `print`, `warn`, `error`
-- `task.wait`, `task.spawn`, `task.delay`, `task.defer` (editor stubs; they run
-  immediately)
+- `task.wait`, `task.spawn`, `task.delay`, `task.defer`, `task.cancel` (real
+  scheduler in play mode, see below)
 
-Not supported yet: signals/events, `TweenService`, physics, meshes, terrain,
-coroutines that yield across frames, and multi-user collaboration.
+Not supported yet: `TweenService`, physics, meshes, terrain, and multi-user
+collaboration.
+
+## Play: server and client
+
+`Script` runs on the **server**, `LocalScript` runs on the **client**, and the
+client only ever sees a replica. That split is what makes a project behave in
+Ginger Studio the way it behaves in Roblox, so it is a first-class mode rather
+than a single global VM.
+
+| Side | Runs | Sees |
+|---|---|---|
+| server | every `Script` outside `StarterGui` | the authoritative document, including `ServerScriptService` and `ServerStorage` |
+| client | every `LocalScript` (including `StarterGui`'s, copied into `PlayerGui`) | the replicated document: no server `Script`s, no server-only services, no server script source |
+
+`src/runtime.rs` owns this:
+
+- **Replication** runs after every server tick: instances created, renamed,
+  reparented or deleted on the server are mirrored on the client, and the next
+  replication puts the server's value back over any client-side edit. A client
+  write never reaches the server document.
+- **`RemoteEvent`** is the way across. `remote:FireServer(...)` is delivered to
+  `remote.OnServerEvent:Connect(function(player, ...) end)` on the next server
+  tick, and `FireAllClients` / `FireClient` go back to `OnClientEvent`. Only
+  numbers, strings, booleans, nil and plain tables cross, like Roblox.
+- **`RunService.Heartbeat`** and **`Stepped`** fire on both sides each tick, and
+  `game:GetService("RunService")` returns them.
+- **Scheduler**: `task.wait(t)` yields the running script and resumes it when the
+  clock passes `t`, so a `while true do task.wait(1) ... end` loop behaves like a
+  server loop instead of freezing the editor.
+- **Budget**: each side gets a fixed number of VM interrupts per tick. A script
+  that spins (`while true do end`) is stopped and reported as
+  `[error] ... exceeded its per-tick budget`; it cannot lock up a phone.
+- **Errors** are per script: one failing `Script` is reported and dropped, the
+  rest keep running.
+- **`require`** loads a `ModuleScript` once per side and caches the result, the
+  same way `require` does in Roblox.
+
+Two entry points:
+
+- **Run on server** (`nativeServerRun`) puts the snippet in a fresh world as a
+  `Script` under `ServerScriptService`, runs a simulated second, and returns the
+  `[server]` log lines. The open project is untouched.
+- **Play** (`nativePlayStart` / `nativePlayStep` / `nativePlayStop`) starts the
+  whole session from the open document, ticks it at the frame rate, and streams
+  `[server]` and `[client]` lines. Stopping keeps the server's world, so what a
+  `Script` built is still there afterwards.
 
 ## Build and test
 
@@ -80,6 +125,15 @@ The Rust tests cover:
 - undo/redo of a created part
 - save/load round trip
 - nested tree JSON
+- server scripts run, `LocalScript`s do not run on the server
+- server changes replicate to the client, client writes do not reach the server
+- `task.wait` resumes across ticks, `Heartbeat` fires every tick
+- `RemoteEvent` round trip client → server → client
+- an endless loop is stopped by the per-tick budget
+- `require` of a `ModuleScript` returns its value
+- `StarterGui` local scripts land in `PlayerGui`
+- `ServerStorage` never reaches the client
+- the "run on server" snippet path, including one that keeps running
 
 ## UI
 

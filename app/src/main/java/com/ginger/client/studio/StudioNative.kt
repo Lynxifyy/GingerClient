@@ -18,6 +18,15 @@ object StudioNative {
     external fun nativeRename(handle: Long, id: Long, name: String): Boolean
     external fun nativeDelete(handle: Long, id: Long): Boolean
     external fun nativeRun(handle: Long, source: String): String
+
+    /** Run a snippet as a server Script in a fresh world; JSON with logs and tree. */
+    external fun nativeServerRun(handle: Long, source: String): String
+
+    /** Play mode: server Scripts plus a replicated client running LocalScripts. */
+    external fun nativePlayStart(handle: Long): String
+    external fun nativePlayStep(handle: Long, dtMillis: Long, withTree: Boolean): String
+    external fun nativePlayStop(handle: Long): String
+    external fun nativePlayState(handle: Long): String
     external fun nativeUndo(handle: Long): Boolean
     external fun nativeRedo(handle: Long): Boolean
     external fun nativeSave(handle: Long): String

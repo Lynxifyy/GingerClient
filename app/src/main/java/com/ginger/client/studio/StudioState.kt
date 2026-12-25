@@ -5,13 +5,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.Executors
 
 data class StudioNode(
     val id: Long,
@@ -27,7 +28,11 @@ data class StudioNode(
 }
 
 class StudioState(private val context: Context) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    // The Luau states of a play session are not thread safe, so every native call
+    // for this document is serialised onto one thread.
+    private val nativeThread = Executors.newSingleThreadExecutor { r -> Thread(r, "ginger-studio") }
+    private val native = nativeThread.asCoroutineDispatcher()
+    private val scope = CoroutineScope(SupervisorJob() + native)
     private var handle: Long = if (StudioNative.available) runCatching { StudioNative.nativeNew() }.getOrDefault(0L) else 0L
 
     var tree by mutableStateOf<StudioNode?>(null)
@@ -56,10 +61,10 @@ class StudioState(private val context: Context) {
         if (h == 0L) return
         scope.launch {
             runCatching {
-                val raw = withContext(Dispatchers.IO) { StudioNative.nativeTree(h) }
+                val raw = withContext(native) { StudioNative.nativeTree(h) }
                 tree = parseTree(raw)
                 val id = selectedId
-                if (id != null) selectedJson = withContext(Dispatchers.IO) { StudioNative.nativeGet(h, id) }
+                if (id != null) selectedJson = withContext(native) { StudioNative.nativeGet(h, id) }
             }.onFailure { status = "Studio core error: ${it.message}" }
             busy = false
         }
@@ -70,7 +75,7 @@ class StudioState(private val context: Context) {
         val h = handle
         if (h == 0L || id == null) { selectedJson = "{}"; return }
         scope.launch {
-            selectedJson = withContext(Dispatchers.IO) { StudioNative.nativeGet(h, id) }
+            selectedJson = withContext(native) { StudioNative.nativeGet(h, id) }
         }
     }
 
@@ -79,8 +84,8 @@ class StudioState(private val context: Context) {
         if (h == 0L) return
         scope.launch {
             busy = true
-            val id = withContext(Dispatchers.IO) { StudioNative.nativeCreate(h, className, parent ?: 0L) }
-            if (id != 0L) { selectedId = id; selectedJson = withContext(Dispatchers.IO) { StudioNative.nativeGet(h, id) } }
+            val id = withContext(native) { StudioNative.nativeCreate(h, className, parent ?: 0L) }
+            if (id != 0L) { selectedId = id; selectedJson = withContext(native) { StudioNative.nativeGet(h, id) } }
             status = "Added $className"
             refresh()
         }
@@ -90,9 +95,9 @@ class StudioState(private val context: Context) {
         val h = handle
         if (h == 0L) return
         scope.launch {
-            val ok = withContext(Dispatchers.IO) { StudioNative.nativeSet(h, id, key, valueJson) }
+            val ok = withContext(native) { StudioNative.nativeSet(h, id, key, valueJson) }
             if (!ok) status = "Could not set $key"
-            selectedJson = withContext(Dispatchers.IO) { StudioNative.nativeGet(h, id) }
+            selectedJson = withContext(native) { StudioNative.nativeGet(h, id) }
             refresh()
         }
     }
@@ -101,8 +106,8 @@ class StudioState(private val context: Context) {
         val h = handle
         if (h == 0L) return
         scope.launch {
-            withContext(Dispatchers.IO) { StudioNative.nativeRename(h, id, name) }
-            selectedJson = withContext(Dispatchers.IO) { StudioNative.nativeGet(h, id) }
+            withContext(native) { StudioNative.nativeRename(h, id, name) }
+            selectedJson = withContext(native) { StudioNative.nativeGet(h, id) }
             refresh()
         }
     }
@@ -111,7 +116,7 @@ class StudioState(private val context: Context) {
         val h = handle
         if (h == 0L) return
         scope.launch {
-            withContext(Dispatchers.IO) { StudioNative.nativeDelete(h, id) }
+            withContext(native) { StudioNative.nativeDelete(h, id) }
             if (selectedId == id) { selectedId = null; selectedJson = "{}" }
             status = "Deleted instance"
             refresh()
@@ -123,7 +128,7 @@ class StudioState(private val context: Context) {
         if (h == 0L) return
         scope.launch {
             busy = true
-            val out = withContext(Dispatchers.IO) { StudioNative.nativeRun(h, source) }
+            val out = withContext(native) { StudioNative.nativeRun(h, source) }
             output = out
             status = if (out.contains("[error]")) "Script error" else "Script finished"
             busy = false
@@ -131,11 +136,67 @@ class StudioState(private val context: Context) {
         }
     }
 
+    /**
+     * Run a snippet as a server Script in its own world. Returns the log lines,
+     * each already tagged `[server]`, so the UI can show what a server-side run
+     * produced without mixing it into the client VM's log.
+     */
+    suspend fun runOnServer(source: String): List<String> {
+        val h = handle
+        if (h == 0L) return listOf("[server] studio core not built")
+        return withContext(native) {
+            runCatching {
+                val raw = StudioNative.nativeServerRun(h, source)
+                val o = JSONObject(raw)
+                if (!o.optBoolean("ok", false)) listOf("[server] ${o.optString("error", "run failed")}")
+                else o.optJSONArray("logs")?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList()
+            }.getOrElse { listOf("[server] ${it.message}") }
+        }
+    }
+
+    /** Start a play session and return its first log lines. */
+    suspend fun play(): List<String> {
+        val h = handle
+        if (h == 0L) return listOf("[server] studio core not built")
+        return withContext(native) {
+            runCatching {
+                val o = JSONObject(StudioNative.nativePlayStart(h))
+                if (!o.optBoolean("ok", false)) listOf("[server] ${o.optString("error", "play failed")}")
+                else o.optJSONArray("logs")?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList()
+            }.getOrElse { listOf("[server] ${it.message}") }
+        }
+    }
+
+    /** Advance the play session; returns the new log lines. */
+    suspend fun tick(dtMillis: Long, withTree: Boolean): List<String> {
+        val h = handle
+        if (h == 0L) return emptyList()
+        return withContext(native) {
+            runCatching {
+                val o = JSONObject(StudioNative.nativePlayStep(h, dtMillis, withTree))
+                if (!o.optBoolean("playing", false)) emptyList()
+                else o.optJSONArray("logs")?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList()
+            }.getOrElse { emptyList() }
+        }
+    }
+
+    /** Stop play and keep what the server built. */
+    suspend fun stopPlay(): List<String> {
+        val h = handle
+        if (h == 0L) return emptyList()
+        return withContext(native) {
+            runCatching {
+                val o = JSONObject(StudioNative.nativePlayStop(h))
+                o.optJSONArray("logs")?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList()
+            }.getOrElse { emptyList() }
+        }
+    }
+
     fun undo() {
         val h = handle
         if (h == 0L) return
         scope.launch {
-            canUndo = withContext(Dispatchers.IO) { StudioNative.nativeUndo(h) }
+            canUndo = withContext(native) { StudioNative.nativeUndo(h) }
             status = "Undo"
             refresh()
         }
@@ -145,7 +206,7 @@ class StudioState(private val context: Context) {
         val h = handle
         if (h == 0L) return
         scope.launch {
-            canRedo = withContext(Dispatchers.IO) { StudioNative.nativeRedo(h) }
+            canRedo = withContext(native) { StudioNative.nativeRedo(h) }
             status = "Redo"
             refresh()
         }
@@ -169,7 +230,7 @@ class StudioState(private val context: Context) {
         val file = File(context.filesDir, "studio/project.ginger.json")
         if (!file.exists()) { status = "No saved project yet"; return }
         scope.launch {
-            val ok = withContext(Dispatchers.IO) { StudioNative.nativeLoad(h, file.readText()) }
+            val ok = withContext(native) { StudioNative.nativeLoad(h, file.readText()) }
             status = if (ok) "Opened project.ginger.json" else "Could not load project"
             refresh()
         }
@@ -185,6 +246,7 @@ class StudioState(private val context: Context) {
     fun close() {
         if (handle != 0L) StudioNative.nativeFree(handle)
         handle = 0L
+        nativeThread.shutdown()
     }
 
     private fun parseTree(raw: String): StudioNode? = runCatching {

@@ -252,6 +252,27 @@ impl Document {
         self.create_internal(class, parent)
     }
 
+    /// Write without touching undo history. The play runtime replicates and
+    /// applies script writes through this, so a loop that sets a property every
+    /// frame does not serialise the whole document each time.
+    pub fn apply_direct(&mut self, id: u64, key: &str, value: &Value) -> bool {
+        self.apply(id, key, value)
+    }
+
+    /// Delete without touching undo history.
+    pub fn delete_direct(&mut self, id: u64) -> bool {
+        if id == self.root || !self.instances.contains_key(&id) {
+            return false;
+        }
+        let mut stack = vec![id];
+        while let Some(current) = stack.pop() {
+            let kids = self.children(current);
+            stack.extend(kids);
+            self.instances.remove(&current);
+        }
+        true
+    }
+
     pub fn set(&mut self, id: u64, key: &str, value: &Value) -> bool {
         self.snapshot();
         if !self.apply(id, key, value) {
