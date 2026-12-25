@@ -37,6 +37,11 @@ public:
     // First vaddr of the NUL-terminated string `text`, 0 when absent.
     uint64_t find_string(std::string_view text) const;
 
+    // Value of a defined dynamic symbol, 0 when the image does not export it.
+    // A stripped Roblox build exports none of Luau's entry points; a build that
+    // keeps them (our fixture, a debuggable client) can be resolved exactly.
+    uint64_t symbol(std::string_view name) const;
+
     // Instruction sites that load the address of `vaddr`. x86_64 matches
     // RIP-relative LEA/MOV with a 32-bit displacement; aarch64 matches the
     // ADRP + ADD/LDR pair. Returns link-time addresses of the instructions.
@@ -49,11 +54,20 @@ public:
     std::vector<uint64_t> callees(uint64_t func) const;
     std::vector<uint64_t> callers(uint64_t func) const;
 
+    // Every function start the unwinder knows about, ascending.
+    std::vector<uint64_t> functions() const;
+    // True when the function contains a call through a register operand
+    // (`call r64` on x86_64, `blr` on aarch64): a call to a function pointer that
+    // arrived as an argument. Luau's protected-call primitive is the only small
+    // function that does this; the allocator and panic hook call through memory.
+    bool has_indirect_call(uint64_t func) const;
+
     // Function that references `text`, 0 when the string is absent or unused.
     uint64_t function_using_string(std::string_view text) const;
 
 private:
     void parse();
+    static bool symbol_matches(const char* str, size_t max, std::string_view name);
     struct Seg {
         uint64_t vaddr = 0;
         uint64_t size = 0;
@@ -66,6 +80,10 @@ private:
     uint64_t bias_ = 0;
     Arch arch_ = Arch::Unknown;
     std::string error_;
+    size_t dynsym_ = 0;
+    size_t dynsym_count_ = 0;
+    size_t dynstr_ = 0;
+    size_t dynstr_size_ = 0;
     std::vector<Seg> segs_;
     std::vector<uint64_t> funcs_;  // sorted from .eh_frame_hdr
 };

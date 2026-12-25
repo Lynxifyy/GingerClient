@@ -92,11 +92,73 @@ std::string Offsets::describe() const {
 // Anchor resolution
 // ---------------------------------------------------------------------------
 
-ScanReport scan(const sig::Image& img) {
+namespace {
+
+// The small callee of `func` that the most other functions call. luaG_runerror
+// and luaD_seterrorobj are reached from everywhere, which is what separates them
+// from one-off helpers of the same size.
+uint64_t most_called_callee(const sig::Image& img, uint64_t func) {
+    if (func == 0) return 0;
+    uint64_t best = 0;
+    size_t best_callers = 0;
+    for (uint64_t callee : img.callees(func)) {
+        if (img.func_start(callee) != callee) continue;
+        const uint64_t size = img.func_size(callee);
+        if (size == 0 || size > 0x1000 || size < 0x20) continue;
+        const size_t callers = img.callers(callee).size();
+        if (callers > best_callers) {
+            best_callers = callers;
+            best = callee;
+        }
+    }
+    return best;
+}
+
+}  // namespace
+
+ScanReport scan(const sig::Image& img, bool use_symbols) {
     ScanReport r;
     if (!img.valid()) {
         r.note = "image not loaded: " + img.error();
         return r;
+    }
+
+    if (use_symbols) {
+        // A build that keeps its dynamic symbols can be resolved exactly, with no
+        // guessing: our test fixture, a debuggable client, or a build with an
+        // unstripped .dynsym. Retail Roblox exports none of these, so this is an
+        // optimisation, not the only route.
+        const uint64_t sym_load = img.symbol("luau_load");
+        const uint64_t sym_pcall = img.symbol("lua_pcall");
+        if (sym_load != 0 && sym_pcall != 0) {
+            r.offsets.load = sym_load;
+            r.offsets.pcall = sym_pcall;
+            // lua_pcall forwards to luaD_pcall, which holds the protected call.
+            for (uint64_t callee : img.callees(sym_pcall)) {
+                if (img.func_start(callee) == callee && img.has_indirect_call(callee)) {
+                    r.offsets.d_pcall = callee;
+                    break;
+                }
+            }
+            if (r.offsets.d_pcall == 0) {
+                for (uint64_t callee : img.callees(sym_pcall)) {
+                    if (img.func_start(callee) == callee) {
+                        r.offsets.d_pcall = callee;
+                        break;
+                    }
+                }
+            }
+            r.offsets.runerror = most_called_callee(img, img.function_using_string(kMethodError));
+            r.ok = r.offsets.callable();
+            std::snprintf(r.note_buf, sizeof(r.note_buf),
+                          "symbols: load=0x%llx pcall=0x%llx d_pcall=0x%llx runerror=0x%llx",
+                          static_cast<unsigned long long>(r.offsets.load),
+                          static_cast<unsigned long long>(r.offsets.pcall),
+                          static_cast<unsigned long long>(r.offsets.d_pcall),
+                          static_cast<unsigned long long>(r.offsets.runerror));
+            r.note = r.note_buf;
+            return r;
+        }
     }
 
     // luau_load is the only function that formats the bytecode header errors.
@@ -106,70 +168,64 @@ ScanReport scan(const sig::Image& img) {
 
     // luaG_runerror: the most-called small callee of the method-error formatter.
     const uint64_t method = img.function_using_string(kMethodError);
-    if (method != 0) {
-        uint64_t best = 0;
-        size_t best_callers = 0;
-        for (uint64_t callee : img.callees(method)) {
-            if (img.func_start(callee) != callee) continue;
-            const uint64_t size = img.func_size(callee);
-            if (size == 0 || size > 0x1000 || size < 0x20) continue;
-            const size_t callers = img.callers(callee).size();
-            if (callers > best_callers) {
-                best_callers = callers;
-                best = callee;
-            }
-        }
-        r.offsets.runerror = best;
-    }
+    r.offsets.runerror = most_called_callee(img, method);
 
-    // luaD_pcall / lua_pcall: luau_load resolves imports through luaD_pcall, and
-    // lua_pcall is the small wrapper that only forwards to it.
+    // luaD_pcall / lua_pcall from structure alone, for a build with no symbols
+    // (retail Roblox). The constraints come from the VM's own code:
+    //  - luau_load resolves `require` through luaD_pcall, so luaD_pcall is one of
+    //    the loader's callees;
+    //  - luaD_pcall contains the protected call itself, a call through a register
+    //    operand (the body pointer it was handed), unlike the allocator and the
+    //    panic hook, which call through a struct field;
+    //  - lua_pcall is a tiny wrapper around it with at most two callees.
+    // A protected-call entry point is reached from a handful of places, while the
+    // memory primitives that share the shape above are called from everywhere, so
+    // the candidate with the fewest callers wins.
     if (r.offsets.load != 0) {
         uint64_t best_d = 0, best_p = 0;
-        size_t best_callees = SIZE_MAX;
+        size_t best_callers = SIZE_MAX;
         uint64_t best_span = UINT64_MAX;
         for (uint64_t cand : img.callees(r.offsets.load)) {
             if (img.func_start(cand) != cand) continue;
             const uint64_t cspan = img.func_size(cand);
-            if (cspan < 0x40 || cspan > 0x300) continue;
-            const size_t cand_callees = img.callees(cand).size();
-            if (cand_callees == 0 || cand_callees > 3) continue;
-            // luau_load resolves require() through luaD_pcall, so the real
-            // candidate is one the undump loop itself calls.
-            bool called_by_loader = false;
-            for (uint64_t s2 : img.callers(cand)) {
-                if (img.func_size(img.func_start(s2)) > 0x800) {
-                    called_by_loader = true;
-                    break;
-                }
-            }
-            if (!called_by_loader) continue;
+            if (cspan < 0x30 || cspan > 0x200) continue;
+            if (!img.has_indirect_call(cand)) continue;
+            const size_t cand_callers = img.callers(cand).size();
+            if (cand_callers < 2) continue;
+
+            uint64_t wrapper = 0;
+            uint64_t wrapper_span = UINT64_MAX;
             for (uint64_t site : img.callers(cand)) {
                 const uint64_t fn = img.func_start(site);
-                if (fn == 0 || fn == cand || fn == r.offsets.load) continue;
+                if (fn == 0 || fn == cand) continue;
                 const uint64_t span = img.func_size(fn);
-                if (span < 0x80 || span > 0x200) continue;
-                const size_t callees = img.callees(fn).size();
-                if (callees < 2 || callees > 3) continue;
-                if (callees < best_callees || (callees == best_callees && span < best_span)) {
-                    best_callees = callees;
-                    best_span = span;
-                    best_d = cand;
-                    best_p = fn;
+                if (span == 0 || span > 0x120) continue;
+                if (img.callees(fn).size() > 2) continue;
+                if (span < wrapper_span) {
+                    wrapper_span = span;
+                    wrapper = fn;
                 }
             }
+            if (wrapper == 0) continue;
+            if (cand_callers > best_callers || (cand_callers == best_callers && cspan >= best_span)) continue;
+            best_callers = cand_callers;
+            best_span = cspan;
+            best_d = cand;
+            best_p = wrapper;
         }
         r.offsets.d_pcall = best_d;
         r.offsets.pcall = best_p;
     }
 
     r.ok = r.offsets.callable();
-    char note[512];
-    std::snprintf(note, sizeof(note), "load=%s pcall=%s d_pcall=%s runerror=%s method=%s",
-                  r.offsets.load ? "yes" : "no", r.offsets.pcall ? "yes" : "no",
-                  r.offsets.d_pcall ? "yes" : "no", r.offsets.runerror ? "yes" : "no",
-                  method ? "yes" : "no");
-    r.note = note;
+    std::snprintf(r.note_buf, sizeof(r.note_buf),
+                  "structure: load=0x%llx pcall=0x%llx d_pcall=0x%llx runerror=0x%llx method=0x%llx",
+                  static_cast<unsigned long long>(r.offsets.load),
+                  static_cast<unsigned long long>(r.offsets.pcall),
+                  static_cast<unsigned long long>(r.offsets.d_pcall),
+                  static_cast<unsigned long long>(r.offsets.runerror),
+                  static_cast<unsigned long long>(method));
+    r.note = r.note_buf;
     return r;
 }
 
@@ -344,8 +400,14 @@ bool Bridge::attach(const sig::Image& image, const Offsets& offsets, std::string
 void Bridge::detach() {
     State& s = g_state();
     if (s.trampoline) ginger::hook::release(s.trampoline);
+    if (s.pcall_trampoline) ginger::hook::release(s.pcall_trampoline);
     s.trampoline = nullptr;
+    s.pcall_trampoline = nullptr;
     s.orig_load = nullptr;
+    s.orig_d_pcall = nullptr;
+    // The captured state belongs to the host that is going away; keeping it would
+    // hand a dangling pointer to the next attach.
+    s.vm.store(0);
     s.attached.store(false);
     std::lock_guard<std::mutex> lock(s.mu);
     s.status = "detached";

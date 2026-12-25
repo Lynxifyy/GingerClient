@@ -47,14 +47,20 @@ the call-graph walk possible without `.symtab`:
 * `callers(fn)` / `callees(fn)` → direct `call rel32` sites, normalised to function starts
   through the FDE table.
 
-`luau::scan()` then resolves what the bridge needs:
+`luau::scan()` then resolves what the bridge needs. If the image still exports
+`luau_load` and `lua_pcall` in `.dynsym` (our fixture, a debuggable build) those values are
+used directly, mangled names included. Retail Roblox exports neither, so the scan falls
+back to structure alone:
 
 | anchor | how it is found |
 | --- | --- |
 | `luau_load` | the only function that formats the bytecode header errors (`"%s: bytecode version mismatch (expected [%d..%d], got %d)"`, `"%s: bytecode types version mismatch..."`) |
-| `luaD_pcall` | a small callee of `luau_load` (the undump resolves `require()` through it) that is itself called by a function larger than 2 KiB |
-| `lua_pcall` | the small wrapper (0x80–0x200 bytes, ≤3 callees) that calls `luaD_pcall` |
+| `luaD_pcall` | a callee of `luau_load` (the undump resolves `require()` through it) that contains a **register-indirect call** — `call r64`, the body pointer it was handed — which is what separates it from the allocator and the panic hook, both of which call through a struct field |
+| `lua_pcall` | the small wrapper (≤0x120 bytes, ≤2 callees) around `luaD_pcall`; when several callees of the loader share the shape, the one reached from the fewest places wins, because memory primitives are called from everywhere |
 | `luaG_runerror` | the most-called small callee of the `"attempt to call missing method '%s' of %s"` formatter |
+
+The tests resolve the fixture twice, once with symbols and once with structure only, and
+check both give the same addresses before running a chunk through the structural result.
 
 ### 2. Hook (`src/inject/hook.cpp`, `src/inject/trampoline.cpp`)
 

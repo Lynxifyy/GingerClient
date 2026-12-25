@@ -23,11 +23,18 @@ struct ScanReport {
     bool ok = false;
     std::string note;
     Offsets offsets;
+    char note_buf[512] = {};
 };
 
-// Locate the Luau core inside a module image. Works on the stripped, hidden
-// Luau we ship in tests and on libroblox.so; nothing is symbol-dependent.
-ScanReport scan(const sig::Image& image);
+// Locate the Luau core inside a module image.
+//
+// With `use_symbols` (the default) an image that still exports `luau_load` and
+// `lua_pcall` is resolved exactly from its dynamic symbol table. Retail Roblox
+// exports neither, so the scan then falls back to structure alone: the undump
+// error strings locate `luau_load`, and the protected-call chain is found from
+// the one small function that calls through a function-pointer argument
+// (`luaD_rawrunprotected`) and the tiny wrapper around it (`lua_pcall`).
+ScanReport scan(const sig::Image& image, bool use_symbols = true);
 
 // Compile source with Ginger's own Luau so the game only has to undump it.
 // Returns an empty string and fills `error` on a compile failure.

@@ -151,6 +151,8 @@ void Image::parse() {
     }
 
     const Elf64_Shdr* eh_frame_hdr = nullptr;
+    const Elf64_Shdr* dynsym = nullptr;
+    const Elf64_Shdr* dynstr = nullptr;
     if (eh->e_shoff != 0 && eh->e_shnum != 0) {
         const auto* sh = reinterpret_cast<const Elf64_Shdr*>(data_ + eh->e_shoff);
         const char* strtab = eh->e_shstrndx < eh->e_shnum
@@ -163,6 +165,8 @@ void Image::parse() {
             Seg seg{s.sh_addr, s.sh_size, s.sh_offset, (s.sh_flags & SHF_EXECINSTR) != 0};
             segs_.push_back(seg);
             if (strtab && std::strcmp(strtab + s.sh_name, ".eh_frame_hdr") == 0) eh_frame_hdr = &s;
+            if (strtab && std::strcmp(strtab + s.sh_name, ".dynsym") == 0) dynsym = &s;
+            if (strtab && std::strcmp(strtab + s.sh_name, ".dynstr") == 0) dynstr = &s;
         }
     } else {
         const auto* ph = reinterpret_cast<const Elf64_Phdr*>(data_ + eh->e_phoff);
@@ -175,6 +179,12 @@ void Image::parse() {
     if (segs_.empty()) {
         error_ = "no loadable segments";
         return;
+    }
+    if (dynsym != nullptr && dynstr != nullptr) {
+        dynsym_ = dynsym->sh_offset;
+        dynsym_count_ = dynsym->sh_size / sizeof(Elf64_Sym);
+        dynstr_ = dynstr->sh_offset;
+        dynstr_size_ = dynstr->sh_size;
     }
 
     if (!eh_frame_hdr) return;
@@ -220,6 +230,37 @@ void Image::parse() {
     }
     std::sort(funcs_.begin(), funcs_.end());
     funcs_.erase(std::unique(funcs_.begin(), funcs_.end()), funcs_.end());
+}
+
+bool Image::symbol_matches(const char* str, size_t max, std::string_view name) {
+    const size_t n = std::min(max, name.size());
+    if (std::strncmp(str, name.data(), n) == 0 && (n == max || str[n] == '\0')) return true;
+    // Itanium C++ mangling: _Z<length><identifier><type...>. Comparing the first
+    // identifier is enough to find `lua_pcall` inside `_Z9lua_pcallP9lua_Stateiii`.
+    if (max < 4 || str[0] != '_' || str[1] != 'Z') return false;
+    size_t at = 2;
+    size_t len = 0;
+    while (at < max && str[at] >= '0' && str[at] <= '9') {
+        len = len * 10 + static_cast<size_t>(str[at] - '0');
+        ++at;
+    }
+    // The length prefix is authoritative, so the type code that follows (for
+    // example `P9lua_State`) does not need to be decoded.
+    if (len != name.size() || at + len > max) return false;
+    return std::strncmp(str + at, name.data(), len) == 0;
+}
+
+uint64_t Image::symbol(std::string_view name) const {
+    if (!valid() || name.empty() || dynsym_count_ == 0) return 0;
+    for (size_t i = 0; i < dynsym_count_; ++i) {
+        Elf64_Sym sym{};
+        std::memcpy(&sym, data_ + dynsym_ + i * sizeof(Elf64_Sym), sizeof(sym));
+        if (sym.st_shndx == SHN_UNDEF || sym.st_value == 0) continue;
+        if (sym.st_name >= dynstr_size_) continue;
+        const char* str = reinterpret_cast<const char*>(data_ + dynstr_ + sym.st_name);
+        if (symbol_matches(str, dynstr_size_ - sym.st_name, name)) return sym.st_value;
+    }
+    return 0;
 }
 
 uint64_t Image::find_string(std::string_view text) const {
@@ -330,6 +371,37 @@ std::vector<uint64_t> Image::callees(uint64_t func) const {
     std::sort(out.begin(), out.end());
     out.erase(std::unique(out.begin(), out.end()), out.end());
     return out;
+}
+
+std::vector<uint64_t> Image::functions() const { return funcs_; }
+
+bool Image::has_indirect_call(uint64_t func) const {
+    const uint64_t start = func_start(func);
+    const uint64_t size = func_size(func);
+    if (start == 0 || size == 0) return false;
+    for (const auto& s : segs_) {
+        if (!s.exec) continue;
+        if (start < s.vaddr || start >= s.vaddr + s.size) continue;
+        const uint64_t limit = std::min(start + size, s.vaddr + s.size);
+        const uint8_t* p = data_ + s.offset + (start - s.vaddr);
+        if (arch_ == Arch::X86_64) {
+            // Only a register operand counts: Luau's protected-call primitive calls
+            // a function pointer it was handed (`call r64`), while the allocator and
+            // the panic hook go through a struct field (`call [r64+disp]`).
+            for (uint64_t off = 0; off + 2 <= limit - start; ++off) {
+                if (p[off] != 0xFF) continue;
+                if ((p[off + 1] & 0xC0) != 0xC0) continue;
+                if (((p[off + 1] >> 3) & 7) == 2) return true;
+            }
+        } else if (arch_ == Arch::Aarch64) {
+            const uint32_t* q = reinterpret_cast<const uint32_t*>(p);
+            for (uint64_t k = 0; k < (limit - start) / 4; ++k) {
+                if ((q[k] & 0xFFFFFC1Fu) == 0xD63F0000u) return true;  // blr
+            }
+        }
+        return false;
+    }
+    return false;
 }
 
 std::vector<uint64_t> Image::callers(uint64_t func) const {

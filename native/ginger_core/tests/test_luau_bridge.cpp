@@ -1,6 +1,8 @@
 #include <dlfcn.h>
 #include <unistd.h>
 
+#include <algorithm>
+#include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <functional>
@@ -65,6 +67,7 @@ TEST(luau_scan_finds_the_vm_inside_a_stripped_host) {
     auto image = sig::Image::open(GINGER_LUAU_FIXTURE, f.bias);
     CHECK(image.valid());
     const auto report = luau::scan(image);
+    std::printf("scan: %s\n", report.note.c_str());
     CHECK(report.ok);
     CHECK(report.offsets.load != 0);
     CHECK(report.offsets.pcall != 0);
@@ -77,6 +80,48 @@ TEST(luau_scan_finds_the_vm_inside_a_stripped_host) {
     CHECK(pcall != nullptr);
     if (load) CHECK_EQ(report.offsets.load + image.bias(), reinterpret_cast<uint64_t>(load));
     if (pcall) CHECK_EQ(report.offsets.pcall + image.bias(), reinterpret_cast<uint64_t>(pcall));
+    dlclose(f.handle);
+}
+
+// Retail Roblox exports no Luau symbol, so the same VM has to be found from
+// structure alone. This exercises that path and then proves it by running a
+// chunk through the offsets it produced.
+TEST(luau_scan_resolves_the_vm_from_structure_alone) {
+    Fixture f;
+    CHECK(open_fixture(&f));
+    auto image = sig::Image::open(GINGER_LUAU_FIXTURE, f.bias);
+    CHECK(image.valid());
+
+    const auto report = luau::scan(image, /*use_symbols=*/false);
+    std::printf("structural scan: %s\n", report.note.c_str());
+    CHECK(report.offsets.load != 0);
+    CHECK(report.offsets.pcall != 0);
+    CHECK(report.offsets.d_pcall != 0);
+
+    // luau_load is located by the string it formats, so it must still match the
+    // symbol the fixture exports.
+    void* load = dlsym(f.handle, "_Z9luau_loadP9lua_StatePKcS2_mi");
+    CHECK(load != nullptr);
+    if (load) CHECK_EQ(report.offsets.load + image.bias(), reinterpret_cast<uint64_t>(load));
+
+    // The chain the bridge depends on: lua_pcall forwards to luaD_pcall, and
+    // luaD_pcall holds the protected call.
+    const auto callees = image.callees(report.offsets.pcall);
+    CHECK(std::find(callees.begin(), callees.end(), report.offsets.d_pcall) != callees.end());
+    CHECK(image.has_indirect_call(report.offsets.d_pcall));
+
+    auto& bridge = luau::Bridge::instance();
+    bridge.detach();
+    std::string err;
+    CHECK(bridge.attach(image, report.offsets, &err));
+    CHECK(bridge.attached());
+    bridge.push("print('structural path')");
+    CHECK_EQ(f.start(), 1);
+    CHECK(wait_for([&] { return bridge.has_state(); }, 2000));
+    CHECK(wait_for([&] { return bridge.executed() >= 1; }, 2000));
+    CHECK(wait_for([&] { return std::string(f.output()).find("structural path") != std::string::npos; }, 2000));
+    f.stop();
+    bridge.detach();
     dlclose(f.handle);
 }
 

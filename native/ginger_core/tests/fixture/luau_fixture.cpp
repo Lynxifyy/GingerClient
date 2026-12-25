@@ -84,6 +84,11 @@ EXPORT int fixture_start(void) {
 EXPORT void fixture_stop(void) {
     g_running.store(false);
     if (g_thread.joinable()) g_thread.join();
+    if (g_state) {
+        lua_close(g_state);
+        g_state = nullptr;
+    }
+    g_started.store(false);
 }
 
 EXPORT const char* fixture_output(void) {
