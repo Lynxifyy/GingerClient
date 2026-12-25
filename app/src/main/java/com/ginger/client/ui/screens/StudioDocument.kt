@@ -42,7 +42,7 @@ fun StudioDocument(state: AppState) {
                 Panel(Modifier.weight(1f).fillMaxWidth()) {
                     when (pane) {
                         0 -> StudioTree(doc)
-                        1 -> StudioViewport(doc.tree, doc.selectedId) { doc.select(it) }
+                        1 -> StudioViewport(doc.tree, doc.selectedId, { doc.select(it) })
                         2 -> StudioInspector(doc)
                         else -> StudioScript(doc)
                     }
@@ -175,7 +175,7 @@ private fun PropRow(key: String, value: Any?, onCommit: (String) -> Unit) {
     when (value) {
         is Boolean -> Row(verticalAlignment = Alignment.CenterVertically) {
             Text(key, style = GType.Body, modifier = Modifier.weight(1f))
-            GToggle(value) { onCommit(if (it) "true" else "false") }
+            GToggle(value, { onCommit(if (it) "true" else "false") })
         }
         is Number -> ScalarProp(key, value.toString(), mono = true, onCommit)
         is String -> ScalarProp(key, value, mono = false, onCommit) { JSONObject.quote(it) }
