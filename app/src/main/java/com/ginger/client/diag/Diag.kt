@@ -127,10 +127,12 @@ object Diag {
             var pidFlag = true
             while (true) {
                 val out = runCatching {
+                    // -t matters: an app uid reading the whole buffer gets an
+                    // empty stream, while a tailed dump is served normally.
                     val cmd = if (pidFlag) {
-                        arrayOf("logcat", "-v", "threadtime", "-d", "--pid=$pid")
+                        arrayOf("logcat", "-v", "threadtime", "-d", "-t", "400", "--pid=$pid")
                     } else {
-                        arrayOf("logcat", "-v", "threadtime", "-d")
+                        arrayOf("logcat", "-v", "threadtime", "-d", "-t", "400")
                     }
                     exec(*cmd)
                 }.getOrNull()
